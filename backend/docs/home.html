@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>&amp; encore: a clip a day, played back as a film</title>
+<meta name="description" content="Take a clip of your child, your dog or yourself every day. &amp; encore lines up the eyes and plays the years back as a film. For iPhone.">
+<meta property="og:title" content="&amp; encore: a clip a day, played back as a film">
+<meta property="og:description" content="Take a clip every day. &amp; encore lines up the eyes and plays the years back.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{host}}/">
+<link rel="canonical" href="{{host}}/">
+<link rel="alternate" type="text/markdown" title="Guide for AI agents" href="/api/agents.md">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='9' fill='%23191c22'/%3E%3Cellipse cx='20' cy='20' rx='9' ry='11' fill='%23e2b596'/%3E%3Cpath d='M10 17a10 9 0 0 1 20 0z' fill='%235e3a26'/%3E%3Cg stroke='%23ff4b5c' stroke-width='1.6' stroke-dasharray='4 2'%3E%3Cpath d='M20 2v36M2 21h36M2 27h36'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+:root{color-scheme:light dark;--red:#d7263d;--slate:#1c2129;--bg:light-dark(#fff,#13161b);--ink:light-dark(#191c22,#f2f1ef);--soft:light-dark(#5a606b,#a9afb9);--line:light-dark(#dddfe3,#333943)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 ui-rounded,"SF Pro Rounded",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+h1,h2,h3{line-height:1.08;letter-spacing:-.02em;margin:0;text-wrap:balance}
+h1{font-size:clamp(38px,5.6vw,64px);font-weight:800}
+h2{font-size:clamp(30px,4vw,46px);font-weight:800}
+h3{font-size:21px;font-weight:700;letter-spacing:-.01em}
+p{margin:0;max-width:62ch}
+a{color:inherit}
+:focus-visible{outline:3px solid currentColor;outline-offset:3px;border-radius:6px}
+.band{padding:clamp(48px,7vw,96px) max(5vw,20px)}
+.in{max-width:1160px;margin:0 auto}
+
+.hero{background:var(--red);color:#fff;padding-top:20px}
+nav{display:flex;flex-wrap:wrap;align-items:center;gap:4px 26px;margin-bottom:clamp(28px,5vw,64px)}
+nav b{font-size:21px;margin-right:auto}
+nav a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none;font-weight:600;font-size:16px}
+nav a:hover{text-decoration:underline;text-underline-offset:5px}
+.lead{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:clamp(32px,6vw,88px);align-items:center}
+.lead p{font-size:clamp(18px,1.8vw,21px);margin:22px 0 30px;max-width:36ch}
+.store{display:inline-flex;align-items:center;min-height:54px;padding:0 26px;border-radius:27px;background:#fff;color:#191c22;font-weight:700;font-size:18px;text-decoration:none}
+.lead .small{font-size:15px;margin:14px 0 0}
+
+.player{max-width:400px;width:100%;margin:0 auto}
+.clip{background:#fff;padding:12px;border-radius:22px;box-shadow:0 22px 0 -8px #a91a2e}
+.clip svg{display:block;width:100%;height:auto;border-radius:12px}
+.bar{display:flex;align-items:center;gap:14px;margin-top:34px}
+.play{flex:none;width:52px;height:52px;border:0;border-radius:50%;background:#fff;color:var(--red);cursor:pointer;display:grid;place-items:center}
+.play svg{width:20px;height:20px;fill:currentColor}
+input[type=range]{flex:1;accent-color:#fff;height:44px;margin:0;cursor:pointer}
+#when{flex:none;width:7.6em;text-align:right;font-weight:600;font-size:16px;font-variant-numeric:tabular-nums}
+.switch{display:flex;align-items:center;gap:12px;min-height:44px;font-weight:600;cursor:pointer}
+.switch input{appearance:none;flex:none;width:50px;height:30px;margin:0;border-radius:15px;background:#8d1425;position:relative;cursor:pointer}
+.switch input::before{content:"";position:absolute;inset:3px auto 3px 3px;width:24px;border-radius:50%;background:#fff;transition:translate .15s}
+.switch input:checked{background:#191c22}
+.switch input:checked::before{translate:20px}
+
+.strip{display:flex;background:#191c22;padding:10px 0;gap:6px;overflow:hidden}
+.strip svg{flex:1 0 92px;height:auto;border-radius:6px}
+
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(28px,4vw,56px);margin-top:clamp(28px,4vw,52px)}
+.three h3{margin-bottom:10px}
+.three p{color:var(--soft)}
+.big{font-size:19px;color:var(--soft);margin-top:18px}
+
+.homes{border-top:2px solid var(--ink);margin:clamp(28px,4vw,48px) 0 0;padding:0}
+.homes div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:6px 32px;padding:22px 0;border-bottom:1px solid var(--line)}
+.homes dt{font-size:21px;font-weight:700}
+.homes dd{margin:0;color:var(--soft);max-width:62ch}
+.after{margin-top:26px;color:var(--soft)}
+
+.agents{background:var(--slate);color:#f2f1ef}
+.agents .big,.agents .soft{color:#b9bfc9}
+.asks{display:flex;flex-wrap:wrap;gap:12px;list-style:none;margin:30px 0 0;padding:0}
+.asks li{background:#fff;color:#191c22;padding:13px 20px;border-radius:22px 22px 22px 5px;font-weight:600}
+.prompt{margin:44px 0 16px;background:#10141a;border-radius:18px;padding:clamp(18px,2.6vw,30px)}
+.prompt .top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px 24px;margin-bottom:20px}
+.prompt button{min-height:48px;min-width:172px;padding:0 24px;border:0;border-radius:24px;background:#fff;color:#191c22;font:700 17px ui-rounded,system-ui,sans-serif;cursor:pointer}
+.prompt p{max-width:none;color:#d5d9df;font:15px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+
+.end{background:var(--red);color:#fff;text-align:center}
+.end .store{margin-top:28px}
+footer{padding:28px max(5vw,20px);font-size:15px;color:var(--soft)}
+footer .in{display:flex;flex-wrap:wrap;gap:6px 26px;align-items:center}
+footer b{margin-right:auto;color:var(--ink)}
+footer a{display:inline-flex;align-items:center;min-height:44px}
+
+@media(max-width:820px){.lead,.three,.homes div{grid-template-columns:minmax(0,1fr)}nav b{flex:1 0 100%}nav{gap:0 22px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.switch input::before{transition:none}}
+</style>
+</head>
+<body>
+
+<header class="hero band">
+<div class="in">
+<nav aria-label="Main"><b>&amp;&nbsp;encore</b><a href="#how">How it works</a><a href="#clips">Your clips</a><a href="#agents">AI agents</a></nav>
+<div class="lead">
+<div>
+<h1>A&nbsp;clip&nbsp;a&nbsp;day, played back as&nbsp;a&nbsp;film</h1>
+<p>Take a picture of your child, your dog or yourself. &amp;&nbsp;encore keeps the eyes in the same place, so the years go by without a jump.</p>
+{{download}}
+<p class="small">For iPhone, with iOS 17 or later.</p>
+</div>
+<div class="player">
+<div class="clip" id="clip" role="img" aria-label="Drawing of a child growing from a baby to a six-year-old, with the eyes held on a guide line"></div>
+<div class="bar">
+<button class="play" id="play" type="button" aria-label="Play"></button>
+<input type="range" id="day" min="0" max="71" value="30" aria-label="Clip">
+<output id="when" for="day"></output>
+</div>
+<label class="switch"><input type="checkbox" id="align" checked> Line up the eyes</label>
+</div>
+</div>
+</div>
+</header>
+<div class="strip" id="strip" aria-hidden="true"></div>
+
+<main>
+<section class="band" id="how"><div class="in">
+<h2>Ten seconds a day</h2>
+<div class="three">
+<div><h3>It reminds you</h3><p>Choose a time, or let it surprise you within a few hours you pick. Once today's clip is taken, it stays quiet.</p></div>
+<div><h3>It lines you up</h3><p>The camera shows the last clip through the new one, with guides for the eyes and the mouth. What you miss, it corrects when it plays.</p></div>
+<div><h3>It plays it all back</h3><p>Every clip or one per day, slow or fast. Save it as a video, with or without dates. Your phone makes it.</p></div>
+</div>
+<p class="big">Keep one track per person or pet. Send a link to your partner or the grandparents, and whoever is there takes today's clip.</p>
+</div></section>
+
+<section class="band" id="clips" style="padding-top:0"><div class="in">
+<h2>You choose where the clips live</h2>
+<dl class="homes">
+<div><dt>iCloud</dt><dd>The usual choice. They take room in your iCloud storage and follow you to a new iPhone.</dd></div>
+<div><dt>&amp;&nbsp;encore Cloud</dt><dd>They are stored on our servers in Amsterdam. Shared tracks need this one, so that everyone can add clips.</dd></div>
+</dl>
+<p class="after">Either way, the app can also save the clips you take to an album in Apple Photos. With iCloud, your pictures pass through our server only when you use an agent, and we don't keep them.</p>
+</div></section>
+
+<section class="band agents" id="agents"><div class="in">
+<h2>Your AI agent can help</h2>
+<p class="big">It can look at your clips, make a video its own way, or add the ones you took before you had the app.</p>
+<ul class="asks">
+<li>Compare Rex's first clip with today's</li>
+<li>Make a video of her first year, with music</li>
+<li>Add my old clips of Léa from this folder</li>
+</ul>
+
+<div class="prompt">
+<div class="top"><h3>Paste this into your AI assistant</h3><button type="button" id="copy">Copy the prompt</button></div>
+<p id="prompt">Connect to &amp; encore, the app where I take a clip a day, and help me with my clips.
+
+It has a remote MCP server: {{host}}/api/mcp
+I sign in with Apple in my browser (OAuth). There is no key or password to give you.
+
+1. If you can add an MCP server yourself, add this one under the name and-encore, and open the sign-in page for me.
+2. If you can't, guide me one step at a time: where in your settings do I add a custom MCP server or connector, and what do I enter? The steps for several assistants are at {{host}}/api/agents.md. Tell me if I need a computer or a new chat for it. If you or my plan can't connect to it, say so.
+3. Once connected, list my tracks and ask me what I'd like: look at some clips, make a video, or add old ones.</p>
+</div>
+<p class="soft">Works with any assistant that can connect to a remote MCP server. Many only let you add one on their website, on a computer.</p>
+</div></section>
+
+<section class="band end"><div class="in">
+<h2>Start with today's clip</h2>
+{{download}}
+</div></section>
+</main>
+
+<footer><div class="in"><b>&amp;&nbsp;encore</b><a href="#clips">Your clips</a><a href="#agents">AI agents</a><a href="/api/agents.md">Guide for agents</a></div></footer>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const last = 71, months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+// The same clip always gets the same clothes, wall and wobble.
+const pick = (n, salt) => { const x = Math.sin(n * 127.1 + salt * 311.7) * 43758.5453; return x - Math.floor(x); };
+const mix = (a, b, t) => a + (b - a) * t;
+const of = (list, n, salt) => list[Math.floor(pick(n, salt) * list.length)];
+
+function clip(n, aligned, guides) {
+  const t = n / last, month = n % 12, winter = month < 2 || month > 10;
+  const wall = of(['#8fc7d8','#f3c969','#a9cf9a','#f0a58f','#b9b3e0','#e9dcc6'], n, 1);
+  const floor = of(['#5f9fb5','#d9a53f','#7dac6d','#d37c66','#8f88c4','#c9b594'], n, 1);
+  const shirt = of(['#414c5e','#d7263d','#f7f3ea','#2f7f79','#e08a2c','#6a4c93'], n, 2);
+  const smile = mix(5, 15, pick(n, 3)), open = pick(n, 4) > .6, blink = pick(n, 5) > .93;
+  const rx = mix(66, 58, t), top = mix(116, 106, t), chin = mix(262, 284, t), cy = (top + chin) / 2, ry = (chin - top) / 2;
+  const fringe = mix(top + 14, 160, Math.min(1, t * 2.2)), long = Math.max(0, (t - .3) / .7), end = mix(196, 292, long);
+  const body = mix(74, 104, t), neck = chin - 10;
+  const hair = '#5e3a26', skin = '#e2b596', shade = '#cf9c7c';
+  const move = aligned ? '' : `translate(${mix(-46, 46, pick(n, 6))} ${mix(-50, 44, pick(n, 7))}) rotate(${mix(-15, 15, pick(n, 8))} 150 190) translate(150 190) scale(${mix(.74, 1.24, pick(n, 9))}) translate(-150 -190)`;
+  const eye = x => blink ? `<path d="M${x - 7} 190q7 5 14 0" fill="none" stroke="#1d1a19" stroke-width="3" stroke-linecap="round"/>` : `<circle cx="${x}" cy="190" r="6.5" fill="#1d1a19"/><circle cx="${x + 2}" cy="188" r="2" fill="#fff"/>`;
+  return `<svg viewBox="0 0 300 400" xmlns="http://www.w3.org/2000/svg"><rect width="300" height="400" fill="${wall}"/>
+<g transform="${move}"><path d="M-300 318h900v500h-900z" fill="${floor}"/>
+${long ? `<path d="M150 ${top - 14}C${150 - rx - 30} ${top - 14} ${150 - rx - 12} 190 ${150 - rx - 14} ${end - 16}q0 18 20 18H${150 + rx - 6}q20 0 20 -18C${150 + rx + 12} 190 ${150 + rx + 30} ${top - 14} 150 ${top - 14}z" fill="#4b2d1d"/>` : ''}
+<path d="M${150 - body} 520V${neck + 62}q4-44 ${body - 26}-48h52q${body - 30} 4 ${body - 26} 48V520z" fill="${shirt}"/>
+<path d="M130 ${chin - 24}h40v${34}q-20 16-40 0z" fill="${shade}"/>
+<circle cx="${150 - rx}" cy="198" r="11" fill="${shade}"/><circle cx="${150 + rx}" cy="198" r="11" fill="${shade}"/>
+<ellipse cx="150" cy="${cy}" rx="${rx}" ry="${ry}" fill="${skin}"/>
+<path d="M${150 - rx - 5} ${mix(150, 184, Math.min(1, t * 2))}C${150 - rx - 8} ${top - 26} ${150 + rx + 8} ${top - 26} ${150 + rx + 5} ${mix(150, 184, Math.min(1, t * 2))}Q${150 + rx - 8} ${fringe} 150 ${fringe - 4}Q${150 - rx + 8} ${fringe} ${150 - rx - 5} ${mix(150, 184, Math.min(1, t * 2))}z" fill="${hair}"/>
+${winter ? `<path d="M${150 - rx - 8} 152C${150 - rx - 6} ${top - 44} ${150 + rx + 6} ${top - 44} ${150 + rx + 8} 152z" fill="${floor}"/><rect x="${150 - rx - 12}" y="140" width="${2 * rx + 24}" height="20" rx="10" fill="#f7f3ea"/><circle cx="150" cy="${top - 26}" r="13" fill="#f7f3ea"/>` : ''}
+${eye(125)}${eye(175)}
+<circle cx="112" cy="216" r="11" fill="#e79a86" opacity=".55"/><circle cx="188" cy="216" r="11" fill="#e79a86" opacity=".55"/>
+<path d="M146 210q4 4 8 0" fill="none" stroke="#b98264" stroke-width="3" stroke-linecap="round"/>
+<path d="M${150 - 10 - smile} 234q${10 + smile} ${smile + 6} ${20 + 2 * smile} 0${open ? 'z' : ''}" fill="${open ? '#8e2f33' : 'none'}" stroke="#8e2f33" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+${guides ? '<path d="M150 0V400M0 190H300M0 236H300" stroke="#ff4b5c" stroke-width="2.5" stroke-dasharray="12 8" fill="none"/>' : ''}</svg>`;
+}
+
+const day = $('day'), align = $('align'), play = $('play');
+let timer = 0;
+const show = () => {
+  const n = +day.value, label = `Year ${Math.floor(n / 12) + 1}, ${months[n % 12].slice(0, 3)}`;
+  $('clip').innerHTML = clip(n, align.checked, true);
+  $('when').textContent = label;
+  day.setAttribute('aria-valuetext', label);
+};
+const run = on => {
+  clearInterval(timer);
+  timer = on ? setInterval(() => { day.value = +day.value >= last ? 0 : +day.value + 1; show(); }, 170) : 0;
+  play.setAttribute('aria-label', on ? 'Pause' : 'Play');
+  play.innerHTML = on ? '<svg viewBox="0 0 20 20"><path d="M3 2h5v16H3zM12 2h5v16h-5z"/></svg>' : '<svg viewBox="0 0 20 20"><path d="M4 1l15 9-15 9z"/></svg>';
+};
+play.onclick = () => run(!timer);
+day.oninput = () => { run(false); show(); };
+align.onchange = show;
+$('strip').innerHTML = Array.from({ length: 16 }, (_, i) => clip(Math.round(i * last / 15), true, false)).join('');
+show();
+run(!matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+const copy = $('copy');
+copy.onclick = async () => {
+  try { await navigator.clipboard.writeText($('prompt').textContent); copy.textContent = 'Copied'; }
+  catch { getSelection().selectAllChildren($('prompt')); copy.textContent = 'Selected'; }
+  setTimeout(() => { copy.textContent = 'Copy the prompt'; }, 1800);
+};
+}
+</script>
+</body>
+</html>

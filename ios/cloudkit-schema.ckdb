@@ -1,0 +1,15 @@
+// What and-encore stores in each person's private iCloud (ios/AndEncore/Stores/ICloudStore.swift).
+// Change it here first, then follow "Storage in iCloud" in the README. Once in Production, a type or a
+// field can never be removed or change type, only added to.
+DEFINE SCHEMA
+
+    RECORD TYPE DailyClip (
+        trackID     STRING,
+        day         STRING,
+        capturedAt  TIMESTAMP,
+        image       ASSET,
+        // CloudKit's defaults. They only matter in the public database, which the app never uses.
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );

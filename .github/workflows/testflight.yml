@@ -1,0 +1,153 @@
+name: TestFlight
+
+# Every merge to main that changes the app uploads a build; Actions → TestFlight → Run workflow does
+# the same by hand. The one-time setup is in the README ("TestFlight").
+# A pull request that touches the build setup runs it too, up to the point where Apple's keys are
+# needed, so a broken archive shows up there and not on release day.
+on:
+    workflow_dispatch:
+    push:
+        branches: [main]
+        paths: ['ios/**']
+    pull_request:
+        paths:
+            - '.github/workflows/testflight.yml'
+            - 'ios/project.yml'
+            - 'ios/ExportOptions.plist'
+            - 'ios/Config/**'
+            - 'ios/AndEncore/Info.plist'
+            - 'ios/AndEncore/AndEncore.entitlements'
+            - 'ios/LockedCamera/Info.plist'
+            - 'ios/Widgets/Info.plist'
+
+permissions:
+    contents: read
+
+concurrency:
+    group: testflight-${{ github.ref }}
+
+jobs:
+    # Apple refuses some mistakes only after the upload, by email. The tests that know them need no Mac.
+    kit:
+        runs-on: ubuntu-latest
+        container: swift:6.4
+        defaults:
+            run:
+                working-directory: ios/AndEncoreKit
+        steps:
+            - uses: actions/checkout@v7
+            - run: swift test
+
+    testflight:
+        needs: kit
+        runs-on: xcode-27
+        timeout-minutes: 60
+        defaults:
+            run:
+                working-directory: ios
+        steps:
+            - uses: actions/checkout@v7
+            - name: Check that the secrets are set
+              if: github.event_name != 'pull_request'
+              env:
+                  APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+                  ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+                  ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+                  ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+              run: |
+                  missing=0
+                  for name in APPLE_TEAM_ID ASC_ISSUER_ID ASC_KEY_ID ASC_PRIVATE_KEY; do
+                      [ -n "${!name}" ] || { echo "::error::Secret $name is not set"; missing=1; }
+                  done
+                  exit $missing
+            - run: brew install xcodegen
+            - run: xcodegen generate
+
+            # Unsigned: signing here would need a development certificate and a registered iPhone,
+            # and Apple signs the exported app anyway. The export only keeps the entitlements it
+            # finds in the app's signature, hence the placeholder signature that carries them.
+            - name: Archive
+              env:
+                  SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+              run: |
+                  xcodebuild archive \
+                      -project AndEncore.xcodeproj \
+                      -scheme AndEncore \
+                      -configuration Release \
+                      -destination 'generic/platform=iOS' \
+                      -archivePath build/AndEncore.xcarchive \
+                      -skipPackagePluginValidation \
+                      CURRENT_PROJECT_VERSION=${{ github.run_number }}.${{ github.run_attempt }} \
+                      SENTRY_DSN="$SENTRY_DSN" \
+                      CODE_SIGNING_ALLOWED=NO \
+                      > build.log 2>&1 && status=0 || status=$?
+                  grep -E '(error|warning): ' build.log | sort -u || true
+                  [ $status -eq 0 ] || { tail -n 200 build.log; exit $status; }
+                  app=build/AndEncore.xcarchive/Products/Applications/AndEncore.app
+                  ls "$app"
+                  # Frameworks first: the linker's own signature names Sentry "Sentry", the export signs it
+                  # as "io.sentry.Sentry" but keeps requiring the old name, and Apple refuses the upload.
+                  # The app last, because its signature covers what is inside it.
+                  for code in "$app"/Frameworks/*.framework "$app"/PlugIns/*.appex "$app"/Extensions/*.appex; do
+                      codesign --force --sign - "$code"
+                  done
+                  codesign --force --sign - --entitlements AndEncore/AndEncore.entitlements "$app"
+                  codesign -d --entitlements - --xml "$app" | plutil -convert xml1 -o - -
+
+            - name: Sign for the App Store
+              if: github.event_name != 'pull_request'
+              env:
+                  APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+                  ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+                  ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+                  ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+              run: |
+                  printf '%s\n' "$ASC_PRIVATE_KEY" > "$RUNNER_TEMP/asc.p8"
+                  plutil -insert teamID -string "$APPLE_TEAM_ID" ExportOptions.plist
+                  xcodebuild -exportArchive \
+                      -archivePath build/AndEncore.xcarchive \
+                      -exportPath build/export \
+                      -exportOptionsPlist ExportOptions.plist \
+                      -allowProvisioningUpdates \
+                      -authenticationKeyPath "$RUNNER_TEMP/asc.p8" \
+                      -authenticationKeyID "$ASC_KEY_ID" \
+                      -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+            # Each of these missing gives an app that installs fine and then fails in people's hands.
+            - name: Check what was signed
+              if: github.event_name != 'pull_request'
+              run: |
+                  unzip -q build/export/*.ipa -d build/ipa
+                  app=build/ipa/Payload/AndEncore.app
+                  # One by one: --deep doesn't notice a framework that breaks its own requirement.
+                  for code in $app/Frameworks/*.framework $app/PlugIns/*.appex $app/Extensions/*.appex $app; do
+                      codesign --verify --strict --verbose=2 "$code"
+                  done
+                  codesign -d --entitlements - --xml build/ipa/Payload/AndEncore.app > build/signed.plist
+                  python3 - <<'PYTHON'
+                  import plistlib, sys
+                  signed = plistlib.load(open("build/signed.plist", "rb"))
+                  wanted = plistlib.load(open("AndEncore/AndEncore.entitlements", "rb"))
+                  wanted["aps-environment"] = "production"
+                  wanted["com.apple.developer.icloud-container-environment"] = "Production"
+                  wrong = [key for key, value in wanted.items() if signed.get(key) != value]
+                  for key in wrong:
+                      print(f"::error::{key} is {signed.get(key)!r}, expected {wanted[key]!r}")
+                  sys.exit(bool(wrong))
+                  PYTHON
+
+            - name: Upload to TestFlight
+              if: github.event_name != 'pull_request'
+              env:
+                  ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+                  ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+              run: |
+                  plutil -replace destination -string upload ExportOptions.plist
+                  xcodebuild -exportArchive \
+                      -archivePath build/AndEncore.xcarchive \
+                      -exportPath build/upload \
+                      -exportOptionsPlist ExportOptions.plist \
+                      -allowProvisioningUpdates \
+                      -authenticationKeyPath "$RUNNER_TEMP/asc.p8" \
+                      -authenticationKeyID "$ASC_KEY_ID" \
+                      -authenticationKeyIssuerID "$ASC_ISSUER_ID"

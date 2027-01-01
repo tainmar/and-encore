@@ -1,0 +1,156 @@
+use laravel::auth::policy;
+use laravel::db::{self, Builder};
+use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
+use laravel::prelude::*;
+use laravel::str::Uuid;
+use laravel::time::Timestamp;
+use laravel::time::civil::Date;
+use serde::{Deserialize, Serialize};
+
+use crate::models::{Clip, TrackInvite, TrackMember, User};
+
+/// Where the clips themselves live. Only `and_encore_cloud` keeps them on this server; the others keep
+/// metadata here and the videos in the user's own storage...
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Storage {
+    AndEncoreCloud,
+    Icloud,
+    GoogleDrive,
+}
+
+impl Storage {
+    pub fn is_on_server(self) -> bool {
+        self == Storage::AndEncoreCloud
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ReminderMode {
+    Off,
+    Fixed,
+    Random,
+}
+
+/// Reminders are scheduled on-device as local notifications; the server only keeps the settings so
+/// they follow the user across devices and reinstalls. Times are "HH:mm" in the track's timezone...
+#[laravel::input]
+#[derive(Clone, Debug, PartialEq, Serialize, db::Json)]
+pub struct Reminder {
+    pub mode: ReminderMode,
+    #[validate(required_if(mode, "fixed"), regex(r"\A([01]\d|2[0-3]):[0-5]\d\z"))]
+    pub at: Option<String>,
+    #[validate(required_if(mode, "random"), regex(r"\A([01]\d|2[0-3]):[0-5]\d\z"))]
+    pub from: Option<String>,
+    #[validate(required_if(mode, "random"), regex(r"\A([01]\d|2[0-3]):[0-5]\d\z"))]
+    pub until: Option<String>,
+    /// ISO weekdays, 1 = Monday ... 7 = Sunday. Empty means every day...
+    #[serde(default)]
+    #[validate(max_items(7), each(between(1, 7)), distinct)]
+    pub weekdays: Vec<u8>,
+}
+
+impl Default for Reminder {
+    fn default() -> Self {
+        // The app's default too (`Reminder.default` in AndEncoreKit)...
+        Reminder {
+            mode: ReminderMode::Random,
+            at: None,
+            from: Some("09:00".into()),
+            until: Some("20:00".into()),
+            weekdays: Vec::new(),
+        }
+    }
+}
+
+#[model]
+pub struct Track {
+    pub id: Uuid,
+    pub user_id: u64,
+    pub name: String,
+    #[default]
+    pub storage: Storage,
+    /// How long the camera films for this track, in milliseconds: one length gives the film its rhythm.
+    #[default]
+    pub clip_ms: i32,
+    #[default]
+    pub timezone: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    /// Soft delete: the row is kept for good once set; only the stored files are erased.
+    pub deleted_at: Option<Timestamp>,
+    /// When the files went (7 days after `deleted_at`, or at once when erased). No restore after.
+    #[serde(skip)]
+    pub files_purged_at: Option<Timestamp>,
+
+    /// The owner. Everyone else who can add clips has a row in `members`.
+    #[belongs_to]
+    pub user: BelongsTo<User>,
+    #[has_many]
+    pub clips: HasMany<Clip>,
+    /// Without Recently Deleted.
+    #[has_many(filter = Clip::deleted_at.is_null())]
+    pub live_clips: HasMany<Clip>,
+    #[has_many]
+    pub members: HasMany<TrackMember>,
+    #[has_many]
+    pub invites: HasMany<TrackInvite>,
+}
+
+impl Track {
+    pub fn blob_directory(&self) -> String {
+        format!("users/{}/tracks/{}", self.user_id, self.id)
+    }
+
+    /// The order of the player: a day can hold any number of clips, so (day, moment, id).
+    pub fn playback(&self, from: Option<Date>, to: Option<Date>) -> Builder<Clip> {
+        self.live_clips()
+            .filter(from.map(|day| Clip::filmed_on.ge(day)))
+            .filter(to.map(|day| Clip::filmed_on.le(day)))
+            .order_by(Clip::filmed_on)
+            .order_by(Clip::captured_at)
+            .order_by(Clip::id)
+    }
+
+    /// Their own tracks and the ones they joined, oldest first, without Recently Deleted.
+    pub async fn visible_to(user: &User) -> laravel::Result<Vec<Track>> {
+        let joined = TrackMember::query()
+            .filter(TrackMember::user_id.eq(user.id))
+            .pluck(TrackMember::track_id)
+            .await?;
+        Track::query()
+            .filter((Track::user_id.eq(user.id) | Track::id.is_in(&joined)) & Track::deleted_at.is_null())
+            .order_by(Track::created_at)
+            .get()
+            .await
+    }
+}
+
+pub struct TrackPolicy;
+
+#[policy]
+impl TrackPolicy {
+    /// Settings, guides, invites, members and deletion belong to the owner alone.
+    pub fn manage(user: &User, track: &Track) -> bool {
+        user.id == track.user_id
+    }
+}
+
+#[factory(Track)]
+pub struct TrackFactory;
+
+impl TrackFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Track> {
+        create!(Track {
+            user: User::factory(),
+            name: fake.first_name(),
+            // Any storage that isn't on the server...
+            storage: Storage::Icloud,
+        })
+    }
+
+    pub fn on_server(self) -> Self {
+        self.state(|track, _| track.storage(Storage::AndEncoreCloud))
+    }
+}
