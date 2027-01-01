@@ -1,70 +1,82 @@
+import AndEncoreKit
 import ImageIO
 import UIKit
 
-/// Playback-resolution copies of every frame, kept on device whatever the track's durable storage.
-/// Playing 3,000 frames straight from ClipKit, CloudKit or Drive would be unwatchable.
+/// A copy of every clip that plays, kept on device whatever the track's durable storage, with a picture of it.
+/// A film of 300 clips straight from iCloud or Drive would be unwatchable.
 actor LocalCache {
     static let shared = LocalCache()
-    private static let maxDimension: CGFloat = 1440
+    private static let longestSide: CGFloat = 1920
 
-    private let root = URL.applicationSupportDirectory.appending(path: "frames")
+    private let root = URL.applicationSupportDirectory.appending(path: "clips")
 
     /// Keyed by clip ID: a day can hold any number of clips.
-    private func url(clip: UUID, track: UUID) -> URL {
-        root.appending(path: track.uuidString).appending(path: "\(clip.uuidString).jpg")
+    private func url(_ clip: UUID, _ track: UUID, _ fileExtension: String) -> URL {
+        root.appending(path: track.uuidString).appending(path: "\(clip.uuidString).\(fileExtension)")
     }
 
-    /// Fails on anything that isn't a picture.
-    func store(_ data: Data, clip: UUID, track: UUID) throws {
-        guard let jpeg = UIImage(data: data).flatMap({ Self.downsize($0).jpegData(compressionQuality: 0.85) }) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        let target = url(clip: clip, track: track)
+    /// Keeps a copy of `file`, and leaves that where it is. Fails on anything that isn't a video.
+    @discardableResult
+    func store(_ file: URL, clip: UUID, track: UUID) async throws -> URL {
+        var footage = try await Footage(file)
+        let isTooBig = max(footage.size.width, footage.size.height) > Self.longestSide
+        if isTooBig { footage = try await footage.cut(nil) }
+        defer { if isTooBig { try? FileManager.default.removeItem(at: footage.url) } }
+        let poster = try await footage.picture(at: footage.duration / 2, longest: 1280)
+
+        let target = url(clip, track, footage.url.pathExtension.lowercased() == "mp4" ? "mp4" : "mov")
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try poster.jpegData(compressionQuality: 0.85)?.write(to: url(clip, track, "jpg"), options: .atomic)
+        try? FileManager.default.removeItem(at: url(clip, track, "small.jpg"))
+        // Under another name first: whoever looks meanwhile must not find half a clip...
+        let half = target.appendingPathExtension("part")
+        try? FileManager.default.removeItem(at: half)
+        try FileManager.default.copyItem(at: footage.url, to: half)
+        try? FileManager.default.removeItem(at: target)
+        try FileManager.default.moveItem(at: half, to: target)
+        return target
+    }
+
+    func video(clip: UUID, track: UUID) -> URL? {
+        ["mov", "mp4"].map { url(clip, track, $0) }.first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    /// Its middle, big enough for most of the screen.
+    func poster(clip: UUID, track: UUID) -> UIImage? {
+        UIImage(contentsOfFile: url(clip, track, "jpg").path)
+    }
+
+    /// A grid shows hundreds at once: decoded at full size, they would exhaust the memory.
+    func thumbnail(clip: UUID, track: UUID) -> UIImage? {
+        ["jpg", "small.jpg"].lazy.compactMap { [self] in CGImageSourceCreateWithURL(url(clip, track, $0) as CFURL, nil) }
+            .first.flatMap(Self.small)
+    }
+
+    /// The middle one of the three pictures in a strip from the server. It stands in until the clip itself is here.
+    func store(strip: Data, clip: UUID, track: UUID) throws {
+        guard let image = UIImage(data: strip)?.cgImage,
+              let middle = image.cropping(to: CGRect(x: image.width / 3, y: 0, width: image.width / 3, height: image.height)),
+              let jpeg = UIImage(cgImage: middle).jpegData(compressionQuality: 0.85)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        let target = url(clip, track, "small.jpg")
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try jpeg.write(to: target, options: .atomic)
     }
 
-    func image(clip: UUID, track: UUID) -> UIImage? {
-        UIImage(contentsOfFile: url(clip: clip, track: track).path)
-    }
-
-    /// A grid shows hundreds at once: decoded at playback size, they would exhaust the memory.
-    func thumbnail(clip: UUID, track: UUID) -> UIImage? {
-        CGImageSourceCreateWithURL(url(clip: clip, track: track) as CFURL, nil).flatMap { Self.decode($0, maxDimension: 400) }
-    }
-
-    /// An original, ready to draw. The limit is above what an iPhone's 12-megapixel clip has: a 48-megapixel
-    /// one from the library would take 200 MB of memory.
-    static func decode(_ original: Data?) async -> UIImage? {
-        original.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }.flatMap { decode($0, maxDimension: 4096) }
-    }
-
-    private static func decode(_ source: CGImageSource, maxDimension: Int) -> UIImage? {
+    private static func small(_ source: CGImageSource) -> UIImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxDimension,
+            kCGImageSourceThumbnailMaxPixelSize: 400,
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
     }
 
     func remove(clip: UUID, track: UUID) {
-        try? FileManager.default.removeItem(at: url(clip: clip, track: track))
+        for each in ["mov", "mp4", "jpg", "small.jpg"] { try? FileManager.default.removeItem(at: url(clip, track, each)) }
     }
 
     func removeAll(track: UUID) {
         try? FileManager.default.removeItem(at: root.appending(path: track.uuidString))
-    }
-
-    private static func downsize(_ image: UIImage) -> UIImage {
-        let longest = max(image.size.width, image.size.height)
-        guard longest > maxDimension else { return image }
-        let scale = maxDimension / longest
-        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
-        }
     }
 }

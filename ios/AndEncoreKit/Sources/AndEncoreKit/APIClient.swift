@@ -78,17 +78,6 @@ public final class APIClient: @unchecked Sendable {
             : try await send("PATCH", path, body: track.personalSettings)
     }
 
-    /// The phone copied every clip to another of the owner's storages. `places` says where each one is now;
-    /// the server refuses if one is missing.
-    public func moveTrack(_ id: UUID, to storage: StorageKind, places: [UUID: String]) async throws {
-        struct Body: Encodable {
-            let storage: StorageKind
-            let deviceRefs: [String: String]
-        }
-        let refs = Dictionary(uniqueKeysWithValues: places.map { ($0.key.uuidString.lowercased(), $0.value) })
-        try await sendEmpty("POST", "tracks/\(id.uuidString.lowercased())/moves", body: Body(storage: storage, deviceRefs: refs))
-    }
-
     /// Moves the track to Recently Deleted for 7 days, or erases it now with `permanently`.
     public func deleteTrack(_ id: UUID, permanently: Bool = false) async throws {
         try await sendEmpty("DELETE", "tracks/\(id.uuidString.lowercased())", query: Self.deletion(permanently))
@@ -115,19 +104,20 @@ public final class APIClient: @unchecked Sendable {
     }
 
     /// Records a clip. A day can hold any number of them; resending the same `id` is a no-op, which
-    /// makes retries safe. Pass `jpeg` for and-encore Cloud tracks; omit it when the pixels live in
-    /// the user's own storage and only `deviceRef` points at them.
+    /// makes retries safe. Pass `file` for and-encore Cloud tracks; omit it when the clip lives in the
+    /// user's own storage and only `deviceRef` points at it. Then the server has to be told its `shape`.
     public func createClip(
         id: UUID,
         track: UUID,
         filmedOn: Day,
         capturedAt: Date,
         source: ClipSource,
-        jpeg: Data?,
+        shape: ClipShape,
+        file: ClipFile?,
         deviceRef: String?
     ) async throws -> Clip {
         let path = "tracks/\(track.uuidString.lowercased())/clips"
-        var fields: [String: String] = [
+        var fields: [String: Any] = [
             "id": id.uuidString.lowercased(),
             "filmed_on": filmedOn.description,
             "captured_at": Self.isoFormatter.string(from: capturedAt),
@@ -135,15 +125,11 @@ public final class APIClient: @unchecked Sendable {
         ]
         if let deviceRef { fields["device_ref"] = deviceRef }
 
-        guard let jpeg else {
-            return try await send("POST", path, json: fields)
+        guard let file else {
+            let numbers = ["duration_ms": shape.durationMs, "width": shape.width, "height": shape.height]
+            return try await send("POST", path, object: fields.merging(numbers) { text, _ in text })
         }
-        return try await sendMultipart(path, fields: fields, file: ("clip", "\(filmedOn).jpg", "image/jpeg", jpeg))
-    }
-
-    public func updateAlignment(_ alignment: Alignment?, clip: UUID, track: UUID) async throws -> Clip {
-        struct Body: Encodable { let alignment: Alignment? }
-        return try await send("PATCH", "tracks/\(track.uuidString.lowercased())/clips/\(clip.uuidString.lowercased())", body: Body(alignment: alignment))
+        return try await sendMultipart(path, fields: fields, files: file.parts)
     }
 
     /// and-encore Cloud clips wait 7 days in Recently Deleted; others are erased at once.
@@ -177,11 +163,10 @@ public final class APIClient: @unchecked Sendable {
         try await send("GET", "inbox")
     }
 
-    /// Uploads the pixels of a clip recorded without them: how a Clips/iCloud/Drive track moves
-    /// to and-encore Cloud before it can be shared. Safe to repeat.
-    public func uploadBlob(_ jpeg: Data, clip: UUID, track: UUID) async throws -> Clip {
+    /// Uploads a clip recorded without its video: how an iCloud or Drive track moves to and-encore Cloud before it can be shared. Safe to repeat.
+    public func uploadBlob(_ file: ClipFile, clip: UUID, track: UUID) async throws -> Clip {
         let path = "tracks/\(track.uuidString.lowercased())/clips/\(clip.uuidString.lowercased())/blob"
-        return try await sendMultipart(path, method: "PUT", fields: [:], file: ("clip", "\(clip.uuidString).jpg", "image/jpeg", jpeg))
+        return try await sendMultipart(path, method: "PUT", files: file.parts)
     }
 
     // MARK: Sharing
@@ -252,7 +237,11 @@ public final class APIClient: @unchecked Sendable {
     }()
 
     func send<T: Decodable>(_ method: String, _ path: String, json: [String: String?]) async throws -> T {
-        let body = try JSONSerialization.data(withJSONObject: json.mapValues { $0 ?? NSNull() as Any })
+        try await send(method, path, object: json.mapValues { $0 ?? NSNull() as Any })
+    }
+
+    private func send<T: Decodable>(_ method: String, _ path: String, object: [String: Any]) async throws -> T {
+        let body = try JSONSerialization.data(withJSONObject: object)
         return try await perform(request(method, path, query: [], body: body, contentType: "application/json"))
     }
 
@@ -264,27 +253,23 @@ public final class APIClient: @unchecked Sendable {
         try await perform(request(method, path, query: [], body: Self.encoder.encode(body), contentType: "application/json"))
     }
 
-    private func sendEmpty<B: Encodable>(_ method: String, _ path: String, body: B) async throws {
-        let (data, response) = try await session.data(
-            for: request(method, path, query: [], body: Self.encoder.encode(body), contentType: "application/json")
-        )
-        try Self.check(data: data, response: response)
-    }
-
     func sendEmpty(_ method: String, _ path: String, query: [URLQueryItem] = []) async throws {
         let (data, response) = try await session.data(for: request(method, path, query: query, body: nil, contentType: nil))
         try Self.check(data: data, response: response)
     }
 
-    func sendMultipart<T: Decodable>(_ path: String, method: String = "POST", fields: [String: String], file: (field: String, name: String, type: String, data: Data)) async throws -> T {
+    func sendMultipart<T: Decodable>(_ path: String, method: String = "POST", fields: [String: Any] = [:], files: [FilePart]) async throws -> T {
         let boundary = "and-encore-\(UUID().uuidString)"
         var body = Data()
         for (key, value) in fields.sorted(by: { $0.key < $1.key }) {
             body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(key)\"\r\n\r\n\(value)\r\n")
         }
-        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(file.field)\"; filename=\"\(file.name)\"\r\nContent-Type: \(file.type)\r\n\r\n")
-        body.append(file.data)
-        body.append("\r\n--\(boundary)--\r\n")
+        for file in files {
+            body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(file.field)\"; filename=\"\(file.name)\"\r\nContent-Type: \(file.type)\r\n\r\n")
+            body.append(file.data)
+            body.append("\r\n")
+        }
+        body.append("--\(boundary)--\r\n")
         return try await perform(request(method, path, query: [], body: body, contentType: "multipart/form-data; boundary=\(boundary)"))
     }
 

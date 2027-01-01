@@ -51,10 +51,10 @@ targets:
       - LockedCamera
       - Shared
       - AndEncore/Capture/CameraController.swift
-      - AndEncore/Capture/GuidesOverlay.swift
       - AndEncore/Capture/LockedCaptureView.swift
       - AndEncore/Capture/TrackChips.swift
       - AndEncore/Design
+      - AndEncore/Media
     dependencies:
       - package: AndEncoreKit
     settings:

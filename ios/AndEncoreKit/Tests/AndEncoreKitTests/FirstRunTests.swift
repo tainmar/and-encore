@@ -6,7 +6,7 @@ struct FirstRunTests {
     let today = Day("2026-12-29")!
 
     func clip(on day: Day) -> Clip {
-        Clip(id: UUID(), trackId: UUID(), filmedOn: day, capturedAt: Date(), source: .camera)
+        Clip(id: UUID(), trackId: UUID(), filmedOn: day, capturedAt: Date(), source: .camera, shape: ClipShape(durationMs: 1500, width: 1080, height: 1920))
     }
 
     @Test func remindersAreRandomUnlessSomeoneChoosesOtherwise() {
@@ -14,15 +14,13 @@ struct FirstRunTests {
     }
 
     @Test func theFirstClipNamesTheTrack() {
-        #expect(FirstTrack(subject: .person, isSelfie: true).name == "Me")
-        #expect(FirstTrack(subject: .person, isSelfie: false).name == "My clips")
-        #expect(FirstTrack(subject: .pet, isSelfie: false).name == "My pet")
-        #expect(FirstTrack(subject: .pet, isSelfie: false).track.guides == .pet)
+        #expect(FirstTrack(isSelfie: true).name == "Me")
+        #expect(FirstTrack(isSelfie: false).name == "My days")
     }
 
     /// The clip already points at the track's ID, so it must survive being written down and read again.
     @Test func theFirstTrackSurvivesClosingTheAppBeforeSigningIn() throws {
-        let first = FirstTrack(subject: .pet, isSelfie: false, timezone: "Europe/Paris")
+        let first = FirstTrack(isSelfie: false, timezone: "Europe/Paris")
         let read = try JSONDecoder().decode(FirstTrack.self, from: JSONEncoder().encode(first))
         #expect(read == first)
         #expect(read.track == first.track)

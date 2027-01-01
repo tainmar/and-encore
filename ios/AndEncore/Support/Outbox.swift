@@ -1,20 +1,21 @@
 import AndEncoreKit
 import Foundation
 
-/// A clip taken on this phone that hasn't fully landed yet. Its full-resolution JPEG sits next to
-/// the outbox index until the server has the record (and, for cloud tracks, the pixels).
+/// A clip taken on this phone that hasn't fully landed yet. Its video sits next to the
+/// outbox index until the server has the record (and, for cloud tracks, the video too).
 struct PendingCapture: Codable, Identifiable {
     let id: UUID
     let track: UUID
     let day: Day
     let capturedAt: Date
     let source: ClipSource
+    let shape: ClipShape
     var queuedAt = Date()
-    /// Set once the pixels are in the track's own storage (Clips, iCloud, Drive).
+    /// Set once the video is in the track's own storage (iCloud, Drive).
     var deviceRef: String?
 
     var clip: Clip {
-        Clip(id: id, trackId: track, filmedOn: day, capturedAt: capturedAt, source: source)
+        Clip(id: id, trackId: track, filmedOn: day, capturedAt: capturedAt, source: source, shape: shape)
     }
 
     /// The track is gone, this person left it, the ID belongs to another track, or the server says
@@ -33,8 +34,13 @@ actor Outbox {
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }
 
-    func add(_ capture: PendingCapture, jpeg: Data) throws {
-        try jpeg.write(to: file(for: capture.id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    /// Copies `video`. On an iPhone's disk that takes no time and no space.
+    func add(_ capture: PendingCapture, video: URL) throws {
+        let file = root.appending(path: "\(capture.id.uuidString).\(video.pathExtension.lowercased() == "mp4" ? "mp4" : "mov")")
+        try? FileManager.default.removeItem(at: file)
+        try FileManager.default.copyItem(at: video, to: file)
+        // So that it can go up while the phone is locked...
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path)
         try update(capture)
     }
 
@@ -44,7 +50,7 @@ actor Outbox {
 
     func remove(_ id: UUID) {
         try? save(all().filter { $0.id != id })
-        try? FileManager.default.removeItem(at: file(for: id))
+        try? FileManager.default.removeItem(at: video(for: id))
     }
 
     func removeAll() {
@@ -52,8 +58,9 @@ actor Outbox {
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }
 
-    func jpeg(for id: UUID) throws -> Data {
-        try Data(contentsOf: file(for: id))
+    func video(for id: UUID) -> URL {
+        let mp4 = root.appending(path: "\(id.uuidString).mp4")
+        return FileManager.default.fileExists(atPath: mp4.path) ? mp4 : root.appending(path: "\(id.uuidString).mov")
     }
 
     func capture(_ id: UUID) -> PendingCapture? {
@@ -62,10 +69,6 @@ actor Outbox {
 
     func all() -> [PendingCapture] {
         (try? Data(contentsOf: index)).flatMap { try? JSONDecoder().decode([PendingCapture].self, from: $0) } ?? []
-    }
-
-    private func file(for id: UUID) -> URL {
-        root.appending(path: "\(id.uuidString).jpg")
     }
 
     private func save(_ pending: [PendingCapture]) throws {

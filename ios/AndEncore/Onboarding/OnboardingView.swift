@@ -53,7 +53,7 @@ struct OnboardingView: View {
     }
 }
 
-/// Take, line up, play: one poster each, in the shape and colour that thing has in the app.
+/// Film, stop, play: one poster each, in the shape and colour that thing has in the app.
 private struct Introduction: View {
     let filmClip: () -> Void
     let signIn: () -> Void
@@ -63,7 +63,7 @@ private struct Introduction: View {
         TabView(selection: $page) {
             Poster(
                 ground: .lensBlue, text: .chalk, title: "One clip\na day",
-                message: "You, your child, the dog. Pick someone you want to watch change.",
+                message: "A second or two of whatever today looks like. Your child, your street, the dog.",
                 step: 0
             ) { LensDrawing() } buttons: {
                 Button("Next") { show(1) }.buttonStyle(.block(.chalk, text: .coal))
@@ -71,17 +71,17 @@ private struct Introduction: View {
             }
             .tag(0)
             Poster(
-                ground: .frameRed, text: .chalk, title: "Eyes on\nthe line",
-                message: "Your last clip shows through the next one. What you miss, the app corrects.",
+                ground: .frameRed, text: .chalk, title: "It stops\nby itself",
+                message: "Tap once. A second and a half later you’re done, and the camera too. Nothing to cut.",
                 step: 1
-            ) { LineUpDrawing(isPlaying: page == 1) } buttons: {
+            ) { StopDrawing(isPlaying: page == 1) } buttons: {
                 Button("Next") { show(2) }.buttonStyle(.block(.chalk, text: .coal))
                 PlainButton("Skip to the camera", action: filmClip)
             }
             .tag(1)
             Poster(
                 ground: .playYellow, text: .coal, title: "Then\npress play",
-                message: "Months go by in seconds. It starts with today’s clip.",
+                message: "They run on, one after the other. A year is a nine-minute film, and it starts today.",
                 step: 2
             ) { PlayDrawing(isPlaying: page == 2) } buttons: {
                 Button("Take the first clip", action: filmClip).buttonStyle(.block(.coal, text: .chalk))

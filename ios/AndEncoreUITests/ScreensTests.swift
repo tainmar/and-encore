@@ -23,7 +23,7 @@ final class ScreensTests: XCTestCase {
         keep("01 take")
         app.buttons["Next"].firstMatch.tap()
         XCTAssert(app.buttons["Skip to the camera"].waitForExistence(timeout: 5))
-        keep("02 line up")
+        keep("02 it stops")
         app.buttons["Next"].firstMatch.tap()
         XCTAssert(app.buttons["Take the first clip"].waitForExistence(timeout: 5))
         keep("03 play")
@@ -91,12 +91,14 @@ final class ScreensTests: XCTestCase {
         keep("13 player")
         XCTAssert(app.buttons["Make a video"].wait(for: \.isEnabled, toEqual: true, timeout: 20))
         app.buttons["Make a video"].tap()
-        XCTAssert(app.buttons["Share video"].waitForExistence(timeout: 60))
+        XCTAssert(app.buttons["Share video"].waitForExistence(timeout: 120))
         goBack()
 
         app.buttons["Take today’s clip"].tap()
         waitForCamera()
-        keep("14 camera with the last clip")
+        keep("14 camera")
+        app.buttons["Show the end of the last clip"].tap()
+        keep("14b camera over the end of the last clip")
         app.buttons["Close"].tap()
 
         open("Customize")
@@ -138,13 +140,6 @@ final class ScreensTests: XCTestCase {
         XCTAssert(app.images[daysAgo(5)].waitForExistence(timeout: 5), "no way back after a swipe right")
 
         let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        middle.doubleTap()
-        keep("18 clip, zoomed in")
-        app.swipeDown()
-        XCTAssert(close.exists, "a swipe moves a zoomed clip around, and doesn't close it")
-        middle.doubleTap()
-        Thread.sleep(forTimeInterval: 1)
-
         middle.tap()
         XCTAssert(close.waitForNonExistence(timeout: 5), "a tap didn't hide the bar")
         middle.tap()
@@ -177,7 +172,7 @@ final class ScreensTests: XCTestCase {
     }
 
     /// The copies are off until someone asks for them. The app says so when one fails.
-    func testCopiesInAppleClips() {
+    func testCopiesInApplePhotos() {
         app.resetAuthorizationStatus(for: .photos)
         signIn(as: "album-\(UUID())")
         XCTAssert(app.buttons["Take today’s clip"].waitForExistence(timeout: 20))
@@ -189,7 +184,7 @@ final class ScreensTests: XCTestCase {
         copies.switches.firstMatch.tap()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let access = springboard.buttons["Allow Full Access"].firstMatch
-        XCTAssert(access.waitForExistence(timeout: 30), "iOS didn't ask for the clips")
+        XCTAssert(access.waitForExistence(timeout: 30), "iOS didn't ask for the library")
         access.tap()
         XCTAssert(copies.waitForExistence(timeout: 10))
         XCTAssertEqual(copies.value as? String, "1")
@@ -212,19 +207,19 @@ final class ScreensTests: XCTestCase {
         copies.switches.firstMatch.tap()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let refuse = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Don'")).firstMatch
-        XCTAssert(refuse.waitForExistence(timeout: 30), "iOS didn't ask for the clips")
+        XCTAssert(refuse.waitForExistence(timeout: 30), "iOS didn't ask for the library")
         refuse.tap()
         let off = app.alerts["Photos access is off"]
         XCTAssert(off.waitForExistence(timeout: 10))
         XCTAssert(off.buttons["Open Settings"].exists)
-        keep("44 clips access is off")
+        keep("44 photos access is off")
         off.buttons["Not now"].tap()
         XCTAssertEqual(copies.value as? String, "0")
 
         // The second time, the app asks only to add clips, which iOS still puts to the person...
         copies.switches.firstMatch.tap()
         let add = springboard.buttons["Allow"].firstMatch
-        XCTAssert(add.waitForExistence(timeout: 10), "iOS didn't ask to only add clips")
+        XCTAssert(add.waitForExistence(timeout: 10), "iOS didn't ask to only add to the library")
         add.tap()
         XCTAssert(app.buttons["Open Settings"].waitForExistence(timeout: 10), "nothing says that there is no album")
         XCTAssertEqual(copies.value as? String, "1")
@@ -252,23 +247,6 @@ final class ScreensTests: XCTestCase {
         app.buttons["Use clip"].tap()
         XCTAssert(app.buttons["Take another"].waitForExistence(timeout: 20))
         XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 5), "the clip wasn't copied")
-    }
-
-    /// The simulator has no iCloud account, so the move stops there, and nothing may be lost.
-    func testTrackInAppleClips() {
-        signIn(as: "old")
-        let move = app.buttons["Move to iCloud"]
-        scroll(to: move)
-        keep("42 a track in Apple Photos")
-        move.tap()
-        XCTAssert(app.alerts.firstMatch.waitForExistence(timeout: 20), "moved without iCloud")
-        app.alerts.buttons["OK"].tap()
-        XCTAssert(move.waitForExistence(timeout: 10))
-        open("Customize")
-        XCTAssert(app.buttons["Random time"].waitForExistence(timeout: 10))
-        scroll(to: app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'move them to iCloud'")).firstMatch)
-        keep("43 customize a track in Apple Photos")
-        XCTAssertFalse(app.switches["Also save to Apple Photos"].exists)
     }
 
     func testAccountWithSeveralTracks() {

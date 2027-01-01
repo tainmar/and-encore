@@ -70,7 +70,7 @@ struct SignInStep: View {
 
     private var message: LocalizedStringKey {
         switch reason {
-        case .firstClip: "Sign in so your clips are still here on your next phone. They go to your own private iCloud. Our server only keeps the list: which days, and where the eyes are."
+        case .firstClip: "Sign in so your clips are still here on your next phone. They go to your own private iCloud. Our server only keeps the list: which day, and how long."
         case .returning: "Sign in with the Apple account you used before to find your clips again."
         case .invited: "Sign in to see the track and add your clips to it."
         }

@@ -16,11 +16,13 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array><string>UIInterfaceOrientationPortrait</string></array>
 	<key>NSCameraUsageDescription</key>
-	<string>&amp; encore uses the camera to take your daily clip.</string>
+	<string>&amp; encore uses the camera to film your clips.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>&amp; encore records the sound of your clips.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>&amp; encore saves your daily clips to an album if you ask for it, and reads the dates of clips you import.</string>
+	<string>&amp; encore reads the dates of the videos and Live Photos you add, and saves your clips to an album if you ask for it.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>&amp; encore saves your daily clips to an album in your library.</string>
+	<string>&amp; encore saves your clips to your library if you ask for it.</string>
 	<key>AndEncoreAPIURL</key><string>$(AND_ENCORE_API_URL)</string>
 	<key>SentryDSN</key><string>$(SENTRY_DSN)</string>
 	<key>ITSAppUsesNonExemptEncryption</key><false/>

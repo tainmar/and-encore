@@ -44,7 +44,7 @@ struct ExportRequestView: View {
             }
             .padding(.vertical, 4)
         } footer: {
-            Text("& encore sends “\(request.requestedBy)” smaller copies and erases its own after 24 hours. What “\(request.requestedBy)” downloads, it can keep. Only say yes if you asked for this.")
+            Text("& encore sends “\(request.requestedBy)” copies and erases its own after 24 hours. What “\(request.requestedBy)” downloads, it can keep. Only say yes if you asked for this.")
         }
         Section {
             Button("Send the clips") { Task { await model.approve(request) } }

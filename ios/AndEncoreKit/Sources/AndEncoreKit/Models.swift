@@ -1,37 +1,10 @@
 import Foundation
 
-public enum Subject: String, Codable, CaseIterable, Sendable {
-    case person, pet, other
-}
-
 /// Where a track's pixels live. Only `andEncoreCloud` keeps them on the and-encore server.
 public enum StorageKind: String, Codable, CaseIterable, Sendable {
     case andEncoreCloud = "and_encore_cloud"
-    /// Apple Photos. No longer offered, because a new iPhone can't find the clips there again, but older
-    /// tracks may still use it until their owner moves them to iCloud.
-    case clips
     case icloud
     case googleDrive = "google_drive"
-}
-
-/// Overlay guides as fractions of the frame (0 = top/left).
-public struct Guides: Codable, Equatable, Sendable {
-    public var centerX: Double
-    public var eyesY: Double
-    public var mouthY: Double
-    public var visible: Bool
-
-    public init(centerX: Double = 0.5, eyesY: Double = 0.42, mouthY: Double = 0.64, visible: Bool = true) {
-        self.centerX = centerX
-        self.eyesY = eyesY
-        self.mouthY = mouthY
-        self.visible = visible
-    }
-
-    public static let `default` = Guides()
-
-    /// Pets have eyes higher in the frame relative to the muzzle; this keeps a nose in shot.
-    public static let pet = Guides(centerX: 0.5, eyesY: 0.38, mouthY: 0.58, visible: true)
 }
 
 public enum ReminderMode: String, Codable, CaseIterable, Sendable {
@@ -91,9 +64,9 @@ public struct Person: Codable, Identifiable, Equatable, Sendable {
 public struct Track: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID
     public var name: String
-    public var subject: Subject
     public var storage: StorageKind
-    public var guides: Guides
+    /// How long the camera films, in milliseconds. See `ClipLength`.
+    public var clipMs: Int
     public var reminder: Reminder
     public var timezone: String
     public var position: Int
@@ -105,19 +78,17 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
     public init(
         id: UUID = UUID(),
         name: String,
-        subject: Subject = .person,
         // It follows the person to a new phone...
         storage: StorageKind = .icloud,
-        guides: Guides = .default,
+        clipMs: Int = ClipLength.standard,
         reminder: Reminder = .default,
         timezone: String = TimeZone.current.identifier,
         position: Int = 0
     ) {
         self.id = id
         self.name = name
-        self.subject = subject
         self.storage = storage
-        self.guides = guides
+        self.clipMs = clipMs
         self.reminder = reminder
         self.timezone = timezone
         self.position = position
@@ -136,9 +107,8 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
         try c.encode(name, forKey: .name)
-        try c.encode(subject, forKey: .subject)
         try c.encode(storage, forKey: .storage)
-        try c.encode(guides, forKey: .guides)
+        try c.encode(clipMs, forKey: .clipMs)
         try c.encode(reminder, forKey: .reminder)
         try c.encode(timezone, forKey: .timezone)
         try c.encode(position, forKey: .position)
@@ -178,40 +148,9 @@ public struct Invite: Codable, Identifiable, Equatable, Sendable {
 
 public struct InvitePreview: Codable, Equatable, Sendable {
     public var trackName: String
-    public var subject: Subject
     public var owner: Person
     public var membersCount: Int
     public var expiresAt: Date
-}
-
-public struct Point: Codable, Equatable, Sendable {
-    public var x: Double
-    public var y: Double
-
-    public init(x: Double, y: Double) {
-        self.x = x
-        self.y = y
-    }
-}
-
-/// Landmarks normalized to the original image, top-left origin. `leftEye` is the eye on the
-/// image's left side (the subject's right eye in a non-mirrored clip).
-public struct Alignment: Codable, Equatable, Sendable {
-    public var leftEye: Point
-    public var rightEye: Point
-    public var mouth: Point?
-    public var confidence: Double
-    public var detector: String
-    public var manual: Bool
-
-    public init(leftEye: Point, rightEye: Point, mouth: Point? = nil, confidence: Double, detector: String, manual: Bool = false) {
-        self.leftEye = leftEye
-        self.rightEye = rightEye
-        self.mouth = mouth
-        self.confidence = confidence
-        self.detector = detector
-        self.manual = manual
-    }
 }
 
 public enum ClipSource: String, Codable, Sendable {
@@ -228,10 +167,15 @@ public struct Clip: Codable, Identifiable, Equatable, Sendable {
     public var uploadedBy: Int?
     public var contentType: String?
     public var deviceRef: String?
-    public var alignment: Alignment?
+    public var durationMs: Int
+    /// As it plays, so after any turn the file asks for.
+    public var width: Int
+    public var height: Int
     public var note: String?
     public var hasBlob: Bool
     public var downloadUrl: URL?
+    /// One picture with the beginning, the middle and the end side by side. Much smaller than the clip.
+    public var stripUrl: URL?
     public var updatedAt: Date?
     /// Set while the clip is in Recently Deleted.
     public var deletedAt: Date?
@@ -239,11 +183,12 @@ public struct Clip: Codable, Identifiable, Equatable, Sendable {
 
 public extension Clip {
     /// A clip this phone just took, before the server knows about it.
-    init(id: UUID, trackId: UUID, filmedOn: Day, capturedAt: Date, source: ClipSource) {
+    init(id: UUID, trackId: UUID, filmedOn: Day, capturedAt: Date, source: ClipSource, shape: ClipShape) {
         self.init(
             id: id, trackId: trackId, filmedOn: filmedOn, capturedAt: capturedAt, source: source,
-            uploadedBy: nil, contentType: nil, deviceRef: nil, alignment: nil, note: nil,
-            hasBlob: false, downloadUrl: nil, updatedAt: nil, deletedAt: nil
+            uploadedBy: nil, contentType: nil, deviceRef: nil,
+            durationMs: shape.durationMs, width: shape.width, height: shape.height, note: nil,
+            hasBlob: false, downloadUrl: nil, stripUrl: nil, updatedAt: nil, deletedAt: nil
         )
     }
 }
@@ -255,14 +200,13 @@ public struct RecentlyDeleted: Decodable, Sendable {
 
     public init(tracks: [DeletedTrack] = [], clips: [DeletedClip] = []) {
         self.tracks = tracks
-        self.photos = clips
+        self.clips = clips
     }
 }
 
 public struct DeletedTrack: Decodable, Identifiable, Equatable, Sendable {
     public var id: UUID
     public var name: String
-    public var subject: Subject
     public var storage: StorageKind
     public var clipsCount: Int
     public var deletedAt: Date

@@ -33,7 +33,7 @@
 		</dict>
 		<!-- and-encore Cloud tracks (and so shared tracks) upload clips; other storages never do -->
 		<dict>
-			<key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeClipsorVideos</string>
+			<key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypePhotosorVideos</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key><true/>
 			<key>NSPrivacyCollectedDataTypeTracking</key><false/>
 			<key>NSPrivacyCollectedDataTypePurposes</key>

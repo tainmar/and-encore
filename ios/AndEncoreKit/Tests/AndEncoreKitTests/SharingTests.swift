@@ -29,8 +29,8 @@ struct SharingTests {
 
     @Test func shared_tracks_decode_role_and_owner_but_never_encode_them() throws {
         let json = """
-        {"id":"0193f1c2-0000-7000-8000-000000000001","user_id":1,"name":"Léo","subject":"person","storage":"and_encore_cloud",
-         "guides":{"center_x":0.5,"eyes_y":0.42,"mouth_y":0.64,"visible":true},"timezone":"Europe/Paris",
+        {"id":"0193f1c2-0000-7000-8000-000000000001","user_id":1,"name":"Léo","storage":"and_encore_cloud",
+         "clip_ms":1500,"timezone":"Europe/Paris",
          "created_at":"2026-12-08T10:00:00.000000Z","updated_at":"2026-12-08T10:00:00.000000Z",
          "role":"contributor","owner":{"id":1,"name":"Ada"},"members_count":3,
          "reminder":{"mode":"off","at":null,"from":null,"until":null,"weekdays":[]},"position":2,"notify_new_clips":false}

@@ -1,7 +1,7 @@
 import AndEncoreKit
 import SwiftUI
 
-/// Tracks, and clips on and-encore Cloud, wait here for 7 days before the server erases their images.
+/// Tracks, and clips on and-encore Cloud, wait here for 7 days before the server erases them.
 struct RecentlyDeletedView: View {
     @Environment(AppModel.self) private var model
     @State private var confirmEmpty = false
@@ -32,14 +32,14 @@ struct RecentlyDeletedView: View {
 
             if !bin.clips.isEmpty {
                 Section("Clips") {
-                    ForEach(bin.photos) { deleted in
+                    ForEach(bin.clips) { deleted in
                         HStack(spacing: 12) {
-                            AsyncImage(url: deleted.clip.downloadUrl) { image in
-                                image.resizable().scaledToFill()
+                            AsyncImage(url: deleted.clip.stripUrl) { image in
+                                image.resizable().scaledToFit()
                             } placeholder: {
                                 Color.secondary.opacity(0.15)
                             }
-                            .frame(width: 48, height: 64)
+                            .frame(width: 96, height: 56)
                             .clipped()
 
                             VStack(alignment: .leading) {

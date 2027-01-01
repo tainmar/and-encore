@@ -15,7 +15,7 @@ public struct LooseClip: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
-/// A folder of them: a JPEG each, next to a small file that says what it is.
+/// A folder of them: a video each, next to a small file that says what it is.
 public struct LooseClips: Sendable {
     public let folder: URL
 
@@ -23,19 +23,21 @@ public struct LooseClips: Sendable {
         self.folder = folder
     }
 
-    public func add(_ clip: LooseClip, jpeg: Data) throws {
+    /// Moves `video` here. It can be a big file, so it is never read.
+    public func add(_ clip: LooseClip, video: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        // The picture last: once it is there, all of it is...
+        // The video last: once it is there, all of it is...
         try JSONEncoder().encode(clip).write(to: note(of: clip.id), options: .atomic)
-        try jpeg.write(to: picture(of: clip.id), options: .atomic)
-    }
-
-    public func jpeg(of id: UUID) throws -> Data {
-        try Data(contentsOf: picture(of: id))
+        let (place, half) = (self.video(of: clip.id), folder.appendingPathComponent("\(clip.id.uuidString).part"))
+        try? FileManager.default.removeItem(at: half)
+        // From another disk this is a copy, which can stop halfway. Only a whole one gets its real name...
+        try FileManager.default.moveItem(at: video, to: half)
+        try? FileManager.default.removeItem(at: place)
+        try FileManager.default.moveItem(at: half, to: place)
     }
 
     public func remove(_ id: UUID) throws {
-        try FileManager.default.removeItem(at: picture(of: id))
+        try FileManager.default.removeItem(at: video(of: id))
         try? FileManager.default.removeItem(at: note(of: id))
     }
 
@@ -43,10 +45,10 @@ public struct LooseClips: Sendable {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    /// Oldest first. A picture counts even when its note is missing or unreadable.
+    /// Oldest first. A video counts even when its note is missing or unreadable.
     public func all() -> [LooseClip] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.pathExtension == "jpg" }
+        return files.filter { $0.pathExtension == "mov" }
             .compactMap { file in
                 guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else { return nil }
                 if let data = try? Data(contentsOf: note(of: id)), let clip = try? JSONDecoder().decode(LooseClip.self, from: data) {
@@ -58,18 +60,18 @@ public struct LooseClips: Sendable {
             .sorted { $0.capturedAt < $1.capturedAt }
     }
 
-    /// Brings over everything in `other`, and empties it. Each picture leaves only once it is safe here, so when
+    /// Brings over everything in `other`, and empties it. Each video leaves only once it is safe here, so when
     /// this throws, nothing is lost and it can run again.
     @discardableResult
     public func take(from other: LooseClips) throws -> [LooseClip] {
         let clips = other.all()
         for clip in clips {
-            try add(clip, jpeg: other.jpeg(of: clip.id))
-            try? other.remove(clip.id)
+            try add(clip, video: other.video(of: clip.id))
+            try? FileManager.default.removeItem(at: other.note(of: clip.id))
         }
         return clips
     }
 
-    private func picture(of id: UUID) -> URL { folder.appendingPathComponent("\(id.uuidString).jpg") }
+    public func video(of id: UUID) -> URL { folder.appendingPathComponent("\(id.uuidString).mov") }
     private func note(of id: UUID) -> URL { folder.appendingPathComponent("\(id.uuidString).json") }
 }

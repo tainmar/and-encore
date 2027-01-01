@@ -47,9 +47,9 @@ final class AppModel {
     private var delivering: Set<UUID> = []
     /// Clips that left the outbox since the app started, for a sync whose lists are older than that.
     private var settled: Set<UUID> = []
-    private var movingToICloud: Set<UUID> = []
     private var announcedRequests: Set<UUID> = []
     private var cameraAfterSync: CameraRequest?
+    private var renewal: Task<Void, Never>?
 
     init() {
         var token = Keychain.get("api.token")
@@ -121,9 +121,8 @@ final class AppModel {
     /// Someone takes their first clip before they have an account. The track and the clip wait on this
     /// phone, and go up once they sign in. Nil: "later" to the camera, but the track is made anyway, so
     /// that the app opens on the camera button and never on a form.
-    func startFirstTrack(with clip: UIImage?, isSelfie: Bool) async {
-        let subject = if let clip { await LandmarkDetector.subject(of: clip) } else { Subject.person }
-        let first = milestones.firstTrack ?? FirstTrack(subject: subject, isSelfie: isSelfie)
+    func startFirstTrack(with clip: URL?, isSelfie: Bool) async {
+        let first = milestones.firstTrack ?? FirstTrack(isSelfie: isSelfie)
         remember { $0.firstTrack = first }
         if let clip { await capture(clip, for: first.track, source: .camera) }
         await sync()
@@ -253,14 +252,11 @@ final class AppModel {
     }
 
     private func put(_ clip: LooseClip, in track: Track) async {
-        guard let image = image(of: clip) else { return }
         // It leaves only once the outbox has it. The same ID keeps a second try from adding it twice...
-        if await capture(image, for: track, source: .camera, capturedAt: clip.capturedAt, id: clip.id) { try? loose.remove(clip.id) }
+        if await capture(video(of: clip), for: track, source: .camera, capturedAt: clip.capturedAt, id: clip.id) { try? loose.remove(clip.id) }
     }
 
-    func image(of clip: LooseClip) -> UIImage? {
-        (try? loose.jpeg(of: clip.id)).flatMap(UIImage.init(data:))
-    }
+    func video(of clip: LooseClip) -> URL { loose.video(of: clip.id) }
 
     /// Nil for "delete it".
     func sort(_ clip: LooseClip, into track: Track?) async {
@@ -315,7 +311,7 @@ final class AppModel {
         if done != nil { await run { try await drainInbox() } }
     }
 
-    /// Agent imports for Clips/iCloud/Drive tracks wait on the server until a device moves them
+    /// Agent imports for iCloud and Drive tracks wait on the server until a device moves them
     /// into the track's own storage; only then is the server copy deleted.
     private func drainInbox() async throws {
         while true {
@@ -327,14 +323,13 @@ final class AppModel {
 
             for (clip, track) in waiting {
                 guard let url = clip.downloadUrl else { throw ClipStoreError.notFound }
-                let data = try await AndEncoreCloudStore().load(url.absoluteString)
-                // First, because it fails on anything but a picture: the server has the only good copy...
-                try await LocalCache.shared.store(data, clip: clip.id, track: track.id)
+                let file = try Footage.temporaryFile(with: try await AndEncoreCloudStore().load(url.absoluteString))
+                defer { try? FileManager.default.removeItem(at: file) }
+                // First, because it fails on anything but a video: the server has the only good copy...
+                try await LocalCache.shared.store(file, clip: clip.id, track: track.id)
                 let reference = try await track.storage.store
-                    .save(data, clip: clip.id, track: track, day: clip.filmedOn, capturedAt: clip.capturedAt)
-                let moved = try await api.releaseServerCopy(clip: clip.id, track: track.id, deviceRef: reference)
-                replace(moved)
-                await align(moved, in: track)
+                    .save(file, clip: clip.id, track: track, day: clip.filmedOn, capturedAt: clip.capturedAt)
+                replace(try await api.releaseServerCopy(clip: clip.id, track: track.id, deviceRef: reference))
             }
         }
     }
@@ -490,8 +485,8 @@ final class AppModel {
             try await ScreenAwake.during {
                 for (index, clip) in pending.enumerated() {
                     progress(index, pending.count)
-                    if let jpeg = try await fullSizeJPEG(of: clip, in: track) {
-                        replace(try await api.uploadBlob(jpeg, clip: clip.id, track: track.id))
+                    if let video = try await video(of: clip, in: track) {
+                        replace(try await api.uploadBlob(try await Self.file(from: video), clip: clip.id, track: track.id))
                     } else {
                         missing += 1
                     }
@@ -505,79 +500,15 @@ final class AppModel {
         return missing
     }
 
-    /// For tracks from when Apple Photos was a storage of its own. The clips are copied, so the album keeps
-    /// them, and the track changes over only once iCloud has every one. Running it again resumes. Returns how
-    /// many clips aren't on this device; unless that is zero, the track stays where it is.
-    func moveToICloud(_ track: Track, progress: (Int, Int) -> Void) async -> Int {
-        guard movingToICloud.insert(track.id).inserted else { return 0 }
-        var missing = 0
-        await run {
-            // Nothing may still be on its way to the old storage...
-            while isSyncing || !delivering.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
-            isSyncing = true
-            defer { isSyncing = false }
-            try await ScreenAwake.during { missing = try await copyToICloud(track, progress: progress) }
-        }
-        movingToICloud.remove(track.id)
-        await sync()
-        return missing
-    }
-
-    private func copyToICloud(_ track: Track, progress: (Int, Int) -> Void) async throws -> Int {
-        // Imports in the inbox go to the new storage by themselves...
-        let stored = try await api.allClips(in: track.id).filter { !$0.hasBlob }
-        let store = ICloudStore()
-        var places = try await store.places(of: stored.map(\.id))
-        var missing = 0
-        for (index, clip) in stored.enumerated() where places[clip.id] == nil {
-            progress(index, stored.count)
-            if let original = try await original(of: clip, in: track) {
-                places[clip.id] = try await store
-                    .save(original, clip: clip.id, track: track, day: clip.filmedOn, capturedAt: clip.capturedAt)
-            } else {
-                missing += 1
-            }
-        }
-        guard missing == 0 else { return missing }
-
-        // Clips that wait to upload may already be in Apple Photos: they have to be saved in iCloud instead...
-        for var pending in await outbox.all() where pending.track == track.id && pending.deviceRef != nil {
-            pending.deviceRef = nil
-            try await outbox.update(pending)
-        }
-        try await api.moveTrack(track.id, to: .icloud, places: places)
-
-        if let index = tracks.firstIndex(where: { $0.id == track.id }) { tracks[index].storage = .icloud }
-        clips[track.id] = clips[track.id]?.map { clip in
-            var moved = clip
-            moved.deviceRef = places[clip.id]
-            return moved
-        }
-        // They were in an album until now, and people may count on that...
-        setAlbumCopies(true, for: track)
-        return 0
-    }
-
-    private func fullSizeJPEG(of clip: Clip, in track: Track) async throws -> Data? {
-        try await original(of: clip, in: track).flatMap(UIImage.init(data:))?.jpegData(compressionQuality: 0.9)
-    }
-
-    /// The smaller playback copy stands in only for an original that is gone for good. Any other
-    /// failure throws: a network hiccup must not swap an original for a reduced copy.
-    private func original(of clip: Clip, in track: Track) async throws -> Data? {
-        if let reference = clip.deviceRef {
-            do {
-                let data = try await track.storage.store.load(reference)
-                if UIImage(data: data) != nil { return data }
-            } catch ClipStoreError.notFound {}
-        }
-        return await LocalCache.shared.image(clip: clip.id, track: track.id)?.jpegData(compressionQuality: 0.9)
+    private static func file(from video: URL) async throws -> ClipFile {
+        // A clip without its picture is better than none...
+        ClipFile(video: try Data(contentsOf: video), strip: try? await Footage(video).strip())
     }
 
     // MARK: Copies in Apple Photos
 
     func copiesToAlbum(_ track: Track) -> Bool {
-        track.storage != .photos && milestones.albumCopies?.contains(track.id) == true
+        milestones.albumCopies?.contains(track.id) == true
     }
 
     func setAlbumCopies(_ isOn: Bool, for track: Track) {
@@ -590,9 +521,10 @@ final class AppModel {
     }
 
     /// An extra for the person to keep or delete. The app never reads it back, so losing it loses nothing.
-    private func copyToAlbum(_ jpeg: Data, of pending: PendingCapture, in track: Track) async {
+    private func copyToAlbum(_ video: URL, of pending: PendingCapture, in track: Track) async {
+        defer { try? FileManager.default.removeItem(at: video) }
         do {
-            try await AlbumStore().copy(jpeg, of: track, capturedAt: pending.capturedAt)
+            try await AlbumStore().copy(video, of: track, capturedAt: pending.capturedAt)
         } catch ClipStoreError.notAuthorized {
             // Said once, not at every clip...
             setAlbumCopies(false, for: track)
@@ -684,12 +616,12 @@ final class AppModel {
 
     /// False when the original is gone for good and there is nothing to send.
     private func sendCopy(of clip: Clip, in track: Track, to request: UUID) async throws -> Bool {
-        // Drawn again as a plain JPEG: no location or other metadata leaves the phone...
-        guard let jpeg = try await loadFrame(clip, in: track)?.jpegData(compressionQuality: 0.85) else {
+        // Every clip lost its place on earth when it came in, see `Footage.cut`. The camera never notes one.
+        guard let video = try await video(of: clip, in: track) else {
             try await api.reportMissing(clip.id, in: request)
             return false
         }
-        try await api.sendCopy(jpeg, of: clip.id, to: request)
+        try await api.sendCopy(try await Self.file(from: video), of: clip.id, to: request)
         return true
     }
 
@@ -736,26 +668,34 @@ final class AppModel {
         Day(Date(), in: track.timeZone)
     }
 
-    /// Adds a clip to its day (never replaces one). The full-resolution JPEG goes to the outbox on
-    /// disk before anything else, so no failure after this point loses the picture: storing it in the
+    /// Adds a clip to its day (never replaces one). The video goes to the outbox on disk
+    /// before anything else, so no failure after this point loses it: storing it in the
     /// track's storage and recording it on the server are each retried until they succeed (the
     /// client-generated ID makes retries idempotent). Only a definitive server refusal drops it.
     /// True once it is on disk. A clip from the camera goes up after that, on its own: on a slow connection
-    /// it takes minutes, and nobody should have to wait for it.
+    /// it takes minutes, and nobody should have to wait for it. `video` itself stays where it is.
     @discardableResult
-    func capture(_ image: UIImage, for track: Track, source: ClipSource, capturedAt: Date = Date(), id: UUID = UUID()) async -> Bool {
-        guard let jpeg = image.jpegData(compressionQuality: 0.9) else { return false }
+    func capture(_ video: URL, for track: Track, source: ClipSource, capturedAt: Date = Date(), id: UUID = UUID()) async -> Bool {
+        let shape: ClipShape
+        do {
+            let footage = try await Footage(video)
+            guard footage.isClip else { throw FootageError.wrongLength }
+            shape = footage.shape
+        } catch {
+            lastError = error.localizedDescription
+            return false
+        }
         let current = tracks.first { $0.id == track.id }
         // The camera opened before the server had answered, on what was known of the track last time...
         if isSignedIn && current == nil {
-            return await keepForLater(jpeg, LooseClip(id: id, track: track.id, capturedAt: capturedAt))
+            return await keepForLater(video, LooseClip(id: id, track: track.id, capturedAt: capturedAt))
         }
         let track = current ?? track
         let day = Day(capturedAt, in: track.timeZone)
-        let pending = PendingCapture(id: id, track: track.id, day: day, capturedAt: capturedAt, source: source)
+        let pending = PendingCapture(id: id, track: track.id, day: day, capturedAt: capturedAt, source: source, shape: shape)
         do {
-            try await outbox.add(pending, jpeg: jpeg)
-            try await LocalCache.shared.store(jpeg, clip: pending.id, track: track.id)
+            try await outbox.add(pending, video: video)
+            try await LocalCache.shared.store(video, clip: pending.id, track: track.id)
         } catch {
             lastError = error.localizedDescription
             return false
@@ -769,7 +709,13 @@ final class AppModel {
             return true
         }
         // The ones picked from the library are in Apple Photos already...
-        if copiesToAlbum(track) { Task { await copyToAlbum(jpeg, of: pending, in: track) } }
+        if copiesToAlbum(track) {
+            // Its own copy: the upload may be done with the first one before this is...
+            let extra = Footage.temporaryFile(video.pathExtension)
+            if (try? FileManager.default.copyItem(at: video, to: extra)) != nil {
+                Task { await copyToAlbum(extra, of: pending, in: track) }
+            }
+        }
         Task { await upload(pending.id, to: track) }
         return true
     }
@@ -791,9 +737,11 @@ final class AppModel {
         waiting.remove(id)
     }
 
-    private func keepForLater(_ jpeg: Data, _ clip: LooseClip) async -> Bool {
+    private func keepForLater(_ video: URL, _ clip: LooseClip) async -> Bool {
         do {
-            try loose.add(clip, jpeg: jpeg)
+            let copy = Footage.temporaryFile("mov")
+            try FileManager.default.copyItem(at: video, to: copy)
+            try loose.add(clip, video: copy)
         } catch {
             lastError = error.localizedDescription
             return false
@@ -808,7 +756,7 @@ final class AppModel {
         guard let first = milestones.firstTrack,
               let pending = await outbox.all().last(where: { $0.track == first.id })
         else { return nil }
-        return await LocalCache.shared.image(clip: pending.id, track: pending.track)
+        return await LocalCache.shared.poster(clip: pending.id, track: pending.track)
     }
 
     private func flushOutbox() async {
@@ -829,8 +777,6 @@ final class AppModel {
         // The first clip is taken before there is an account, and before the server knows its track: it
         // would answer 404, which drops the clip...
         guard isSignedIn, milestones.firstTrack?.id != track.id else { return }
-        // It goes to the new storage once the move is over...
-        guard !movingToICloud.contains(track.id) else { return }
         // A sync can start while the clip just taken is still on its way: one attempt at a time...
         guard delivering.insert(id).inserted else { return }
         defer { delivering.remove(id) }
@@ -839,25 +785,25 @@ final class AppModel {
         guard var pending = await outbox.capture(id) else { return }
         let isCloud = track.storage == .andEncoreCloud
         do {
-            let jpeg = try await outbox.jpeg(for: id)
+            let video = await outbox.video(for: id)
             if !isCloud && pending.deviceRef == nil {
                 pending.deviceRef = try await track.storage.store
-                    .save(jpeg, clip: id, track: track, day: pending.day, capturedAt: pending.capturedAt)
+                    .save(video, clip: id, track: track, day: pending.day, capturedAt: pending.capturedAt)
                 // Saved before the upload, so a retry never puts a second copy in the person's library...
                 try await outbox.update(pending)
             }
             let saved = try await api.createClip(
                 id: id, track: track.id, filmedOn: pending.day, capturedAt: pending.capturedAt,
-                source: pending.source, jpeg: isCloud ? jpeg : nil, deviceRef: isCloud ? nil : pending.deviceRef
+                source: pending.source, shape: pending.shape,
+                file: isCloud ? Self.file(from: video) : nil, deviceRef: isCloud ? nil : pending.deviceRef
             )
             await outbox.remove(id)
             settle(id)
             replace(saved)
-            await align(saved, in: track)
         } catch let error as APIError where error.isUnauthorized {
             forgetSession()
         } catch let error as APIError where error.status == 422 && !isCloud {
-            // The track moved to & encore Cloud meanwhile, which wants the picture too. The next try sends it...
+            // The track moved to & encore Cloud meanwhile, which wants the video too. The next try sends it...
         } catch let error as APIError where PendingCapture.refusedForGood(error.status) {
             await outbox.remove(id)
             settle(id)
@@ -870,16 +816,7 @@ final class AppModel {
         }
     }
 
-    private func align(_ clip: Clip, in track: Track) async {
-        guard clip.alignment == nil,
-              let image = await LocalCache.shared.image(clip: clip.id, track: track.id),
-              let alignment = await LandmarkDetector.detect(in: image, subject: track.subject),
-              let updated = try? await api.updateAlignment(alignment, clip: clip.id, track: track.id)
-        else { return }
-        replace(updated)
-    }
-
-    /// The original goes first: if that is refused (iOS asks before deleting from Clips), the clip
+    /// The original goes first: if that is refused the clip
     /// stays on the track.
     func delete(_ clip: Clip, in track: Track) async {
         await run {
@@ -892,40 +829,66 @@ final class AppModel {
         }
     }
 
-    /// The playback copy of a clip, or nil if it can't be loaded now.
-    func frame(for clip: Clip, in track: Track) async -> UIImage? {
-        try? await loadFrame(clip, in: track)
+    /// The clip on this phone, or nil if it can't be loaded now.
+    func playable(_ clip: Clip, in track: Track) async -> URL? {
+        try? await video(of: clip, in: track)
+    }
+
+    /// A picture of it, big enough for most of the screen.
+    func poster(for clip: Clip, in track: Track) async -> UIImage? {
+        guard await playable(clip, in: track) != nil else { return nil }
+        return await LocalCache.shared.poster(clip: clip.id, track: track.id)
     }
 
     func thumbnail(for clip: Clip, in track: Track) async -> UIImage? {
         if let ready = await LocalCache.shared.thumbnail(clip: clip.id, track: track.id) { return ready }
-        _ = await frame(for: clip, in: track)
+        // A hundred times smaller than the clip, and the server has it for most...
+        if let url = clip.stripUrl, let strip = try? await AndEncoreCloudStore().load(url.absoluteString) {
+            try? await LocalCache.shared.store(strip: strip, clip: clip.id, track: track.id)
+        } else {
+            _ = await playable(clip, in: track)
+        }
         return await LocalCache.shared.thumbnail(clip: clip.id, track: track.id)
     }
 
-    /// Fetched from the track's storage on first use. Nil when the original is gone for good; throws
-    /// when it just can't be reached right now, so being offline never makes a clip look lost.
-    private func loadFrame(_ clip: Clip, in track: Track) async throws -> UIImage? {
-        if let cached = await LocalCache.shared.image(clip: clip.id, track: track.id) { return cached }
-        guard let original = try await stored(clip, in: track) else { return nil }
-        try await LocalCache.shared.store(original, clip: clip.id, track: track.id)
-        return await LocalCache.shared.image(clip: clip.id, track: track.id)
+    /// Its last moment, to start the next one from.
+    func lastFrame(of clip: Clip, in track: Track) async -> UIImage? {
+        guard let video = await playable(clip, in: track), let footage = try? await Footage(video) else { return nil }
+        return try? await footage.picture(at: footage.lastPicture, longest: 1280)
     }
 
-    /// The clip as it was taken, to look at up close. Nil and errors as for `loadFrame`.
-    func original(for clip: Clip, in track: Track) async throws -> UIImage? {
-        if waiting.contains(clip.id), let unsent = try? await outbox.jpeg(for: clip.id) {
-            return await LocalCache.decode(unsent)
-        }
+    /// Fetched from the track's storage on first use. Nil when it is gone for good; throws when it just can't
+    /// be reached right now, so being offline never makes a clip look lost.
+    func video(of clip: Clip, in track: Track) async throws -> URL? {
+        if let cached = await LocalCache.shared.video(clip: clip.id, track: track.id) { return cached }
+        // The list may have newer links than whoever asks...
+        let clip = clips[track.id]?.first { $0.id == clip.id } ?? clip
+        var found: Data?
         do {
-            return await LocalCache.decode(try await stored(clip, in: track))
+            found = try await stored(clip, in: track)
         } catch ClipStoreError.unreachable where track.storage == .andEncoreCloud {
-            // The link to it lasts half an hour, and a sync brings a new one...
-            await sync()
+            // The link to it lasts half an hour, and a sync brings new ones...
+            await renewLinks()
             guard let renewed = clips[track.id]?.first(where: { $0.id == clip.id }), renewed.downloadUrl != clip.downloadUrl
             else { throw ClipStoreError.unreachable("& encore Cloud") }
-            return await LocalCache.decode(try await stored(renewed, in: track))
+            found = try await stored(renewed, in: track)
         }
+        guard let found else { return nil }
+        let file = try Footage.temporaryFile(with: found)
+        defer { try? FileManager.default.removeItem(at: file) }
+        return try await LocalCache.shared.store(file, clip: clip.id, track: track.id)
+    }
+
+    /// Once for everyone who waits: a film asks for hundreds of clips.
+    private func renewLinks() async {
+        if let renewal { return await renewal.value }
+        let task = Task {
+            while isSyncing { try? await Task.sleep(for: .milliseconds(100)) }
+            await sync()
+        }
+        renewal = task
+        await task.value
+        renewal = nil
     }
 
     private func stored(_ clip: Clip, in track: Track) async throws -> Data? {

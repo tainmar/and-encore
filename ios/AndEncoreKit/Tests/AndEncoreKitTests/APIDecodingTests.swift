@@ -6,27 +6,27 @@ struct APIDecodingTests {
     @Test func decodesTheClipPageTheServerSends() throws {
         let json = """
         {"data":[{"id":"01a25073-d63f-77fc-89e4-5bbde758f1b8","track_id":"01a25073-d634-75e7-adb0-177fa711816e",
-        "filmed_on":"2025-03-14","captured_at":"2026-12-07T12:21:38.498065Z","source":"api","content_type":"image/heif",
-        "byte_size":2048,"device_ref":null,"alignment":{"left_eye":{"x":0.4,"y":0.4},"right_eye":{"x":0.6,"y":0.41},
-        "mouth":null,"confidence":0.93,"detector":"vision.face","manual":false},"note":null,
+        "filmed_on":"2025-03-14","captured_at":"2026-12-07T12:21:38.498065Z","source":"api","content_type":"video/mp4",
+        "byte_size":2048,"device_ref":null,"duration_ms":1500,"width":1080,"height":1920,"note":null,
         "created_at":"2026-12-07T12:21:38Z","updated_at":"2026-12-07T12:21:38Z","has_blob":true,
-        "download_url":"https://example.com/x?sig=1"}],"next_cursor":"eyJ0YWtlbl9vbiI6IjIwMjUifQ"}
+        "download_url":"https://example.com/x?sig=1","strip_url":"https://example.com/s?sig=1"}],"next_cursor":"eyJ0YWtlbl9vbiI6IjIwMjUifQ"}
         """
         let page = try APIClient.decoder.decode(ClipPage.self, from: Data(json.utf8))
 
         #expect(page.data.count == 1)
         #expect(page.data[0].filmedOn == Day("2025-03-14"))
         #expect(page.data[0].source == .api)
-        #expect(page.data[0].alignment?.rightEye.y == 0.41)
+        #expect(page.data[0].durationMs == 1500)
+        #expect(page.data[0].stripUrl?.path == "/s")
         #expect(page.nextCursor == "eyJ0YWtlbl9vbiI6IjIwMjUifQ")
     }
 
     @Test func encodesTracksInTheServersShape() throws {
-        let track = Track(name: "Rex", subject: .pet, storage: .googleDrive, reminder: Reminder(mode: .random, from: "08:00", until: "10:00"))
+        let track = Track(name: "Rex", storage: .googleDrive, reminder: Reminder(mode: .random, from: "08:00", until: "10:00"))
         let object = try JSONSerialization.jsonObject(with: APIClient.encoder.encode(track)) as! [String: Any]
 
         #expect(object["storage"] as? String == "google_drive")
-        #expect((object["guides"] as? [String: Any])?["eyes_y"] as? Double == 0.42)
+        #expect(object["clip_ms"] as? Int == 1500)
         #expect((object["reminder"] as? [String: Any])?["mode"] as? String == "random")
         #expect(object["notify_new_clips"] as? Bool == true)
         #expect(object["role"] == nil && object["members_count"] == nil)
@@ -48,15 +48,15 @@ struct APIDecodingTests {
 
     @Test func decodesATrackSharedByItsOwner() throws {
         let json = """
-        {"id":"01a25073-d634-75e7-adb0-177fa711816e","user_id":7,"name":"Léo","subject":"person","storage":"and_encore_cloud",
-         "guides":{"center_x":0.5,"eyes_y":0.42,"mouth_y":0.64,"visible":true},"timezone":"Europe/Paris",
+        {"id":"01a25073-d634-75e7-adb0-177fa711816e","user_id":7,"name":"Léo","storage":"and_encore_cloud",
+         "clip_ms":2000,"timezone":"Europe/Paris",
          "created_at":"2026-12-07T12:21:38Z","updated_at":"2026-12-07T12:21:38Z","deleted_at":null,
          "role":"contributor","owner":{"id":7,"name":"Ana"},"members_count":2,
          "reminder":{"mode":"off","at":null,"from":null,"until":null,"weekdays":[]},"position":0,"notify_new_clips":true}
         """
         let track = try APIClient.decoder.decode(Track.self, from: Data(json.utf8))
 
-        #expect(track.storage == .andEncoreCloud)
+        #expect(track.storage == .andEncoreCloud && track.clipMs == 2000)
         #expect(!track.isOwner && track.isShared)
         #expect(track.owner?.displayName == "Ana")
     }
@@ -80,13 +80,13 @@ struct APIDecodingTests {
 struct RecentlyDeletedDecodingTests {
     @Test func recently_deleted_decodes_tracks_and_flattened_clips() throws {
         let json = """
-        {"tracks":[{"id":"0193f1c2-0000-7000-8000-000000000001","name":"Rex","subject":"pet","storage":"and_encore_cloud",
+        {"tracks":[{"id":"0193f1c2-0000-7000-8000-000000000001","name":"Rex","storage":"and_encore_cloud",
                     "clips_count":42,"deleted_at":"2026-12-08T10:00:00.000000Z","purges_at":"2026-12-15T10:00:00.000000Z"}],
          "clips":[{"id":"0193f1c3-0000-7000-8000-000000000002","track_id":"0193f1c2-0000-7000-8000-000000000009",
                     "filmed_on":"2026-12-07","captured_at":"2026-12-07T08:00:00Z","source":"camera","uploaded_by":3,
-                    "content_type":"image/jpeg","byte_size":1000,"device_ref":null,"alignment":null,"note":null,
+                    "content_type":"video/quicktime","byte_size":1000,"device_ref":null,"duration_ms":1000,"width":1920,"height":1080,"note":null,
                     "created_at":"2026-12-07T08:00:01Z","updated_at":"2026-12-08T09:00:00Z","deleted_at":"2026-12-08T09:00:00Z",
-                    "has_blob":true,"download_url":"https://example.com/x","purges_at":"2026-12-15T09:00:00Z"}]}
+                    "has_blob":true,"download_url":"https://example.com/x","strip_url":null,"purges_at":"2026-12-15T09:00:00Z"}]}
         """
         let bin = try APIClient.decoder.decode(RecentlyDeleted.self, from: Data(json.utf8))
         #expect(bin.tracks.first?.clipsCount == 42)

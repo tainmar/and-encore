@@ -35,7 +35,7 @@ struct SettingsView: View {
                 Section {
                     NavigationLink("Connect an AI agent") { ConnectionsView() }
                 } footer: {
-                    Text("It can look at your clips, make videos from them, or add old ones.")
+                    Text("It can look at your clips, make a film of them, or cut new ones from your old videos.")
                 }
                 Section {
                     Button("Sign out") {
@@ -58,7 +58,7 @@ struct SettingsView: View {
                     }
                 }
             } message: {
-                Text("Removes your tracks and anything stored on & encore's servers. Clips in Apple Photos, iCloud or Drive are not touched.")
+                Text("Removes your tracks and anything stored on & encore's servers. Clips in iCloud, Drive or Apple Photos are not touched.")
             }
         }
     }

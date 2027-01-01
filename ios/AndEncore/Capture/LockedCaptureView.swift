@@ -10,32 +10,37 @@ struct LockedCaptureView: View {
     @StateObject private var camera = CameraController()
     @State private var tracks: [CameraTrack] = []
     @State private var track: CameraTrack?
-    @State private var taken: (clip: LooseClip, image: UIImage, before: [CameraTrack])?
+    @State private var taken: (clip: LooseClip, before: [CameraTrack])?
     @State private var failed = false
+
+    private var milliseconds: Int { track?.clipMs ?? ClipLength.standard }
 
     var body: some View {
         VStack(spacing: 0) {
             if tracks.count > 1 {
                 TrackChips(tracks: tracks, selected: track?.id) { track = $0 }
-                    .disabled(taken != nil)
+                    .disabled(taken != nil || camera.isBusy)
                     .opacity(taken == nil ? 1 : 0.35)
                     .padding(.vertical, 12)
             }
             Spacer(minLength: 0)
             ZStack {
                 CameraPreview(camera: camera)
-                if let taken { Image(uiImage: taken.image).resizable().scaledToFill() }
-                GuidesOverlay(guides: track?.guides ?? .default)
+                if let taken {
+                    Color.coal
+                    LoopingVideo(url: clips.video(of: taken.clip.id))
+                }
             }
-            .aspectRatio(3 / 4, contentMode: .fit)
+            .aspectRatio(9 / 16, contentMode: .fit)
             .clipped()
             Spacer(minLength: 0)
 
-            VStack(spacing: 20) {
+            VStack(spacing: 12) {
                 Text(message).font(.text).multilineTextAlignment(.center).frame(minHeight: 48)
-                if taken == nil { shutter } else { decision.frame(height: 88) }
+                if taken == nil { shutter } else { decision.frame(height: 92) }
             }
-            .padding(20)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
         .foregroundStyle(Color.chalk)
         .tint(.chalk)
@@ -50,13 +55,14 @@ struct LockedCaptureView: View {
             tracks = await (try? FilmClipIntent.appContext) ?? []
             track = tracks.suggested(at: .now)
         }
-        .task { await camera.start() }
+        // Nobody can answer a question on a locked phone.
+        .task { await camera.start(asksForSound: false) }
         .onDisappear { camera.stop() }
     }
 
     private var message: LocalizedStringKey {
         if failed { return "That clip wasn’t saved. Try again." }
-        guard taken != nil else { return "Eyes on the top line, mouth on the other." }
+        guard taken != nil else { return "Tap once. It stops after \((Double(milliseconds) / 1000).formatted(.number.precision(.fractionLength(0...1)))) s." }
         guard let track, tracks.count > 1 else { return "Saved. It joins the others when you open & encore." }
         return "Saved for \(track.name). It joins the others when you open & encore."
     }
@@ -65,18 +71,14 @@ struct LockedCaptureView: View {
         HStack {
             Color.clear.frame(width: 72, height: 72)
             Spacer()
-            Button(action: take) { Lens().frame(width: 88) }
-                .buttonStyle(.tile)
-                .disabled(!camera.isAuthorized || camera.isCapturing)
-                .opacity(camera.isAuthorized ? 1 : 0.35)
-                .accessibilityLabel("Take clip")
+            Shutter(camera: camera, milliseconds: milliseconds, action: take)
             Spacer()
             Button { camera.flip() } label: {
                 Image(systemName: "arrow.triangle.2.circlepath.camera.fill").font(.system(size: 24))
                     .frame(width: 72, height: 72)
                     .contentShape(Rectangle())
             }
-            .disabled(!camera.isAuthorized)
+            .disabled(!camera.isAuthorized || camera.isBusy)
             .accessibilityLabel("Switch camera")
         }
     }
@@ -96,14 +98,17 @@ struct LockedCaptureView: View {
     }
 
     private func take() {
-        guard taken == nil, !camera.isCapturing else { return }
+        guard taken == nil, !camera.isBusy else { return }
         let clip = LooseClip(track: track?.id)
         Task {
-            guard let jpeg = await camera.capture(), let image = UIImage(data: jpeg) else { return }
+            guard let video = await camera.film(milliseconds: milliseconds) else {
+                failed = true
+                return
+            }
             do {
-                try clips.add(clip, jpeg: jpeg)
+                try clips.add(clip, video: video)
                 failed = false
-                taken = (clip, image, tracks)
+                taken = (clip, tracks)
                 remember(tracks.map { each in
                     var each = each
                     if each.id == clip.track { each.lastDay = each.day(of: clip.capturedAt) }

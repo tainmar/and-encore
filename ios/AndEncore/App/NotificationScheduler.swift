@@ -20,7 +20,7 @@ enum NotificationScheduler {
                 let content = UNMutableNotificationContent()
                 // With a single track, its name says nothing: "Me" was only ever our guess...
                 content.title = tracks.count == 1 ? "Today's clip" : track.name
-                content.body = prompt(for: track)
+                content.body = "Right here, right now. It takes two seconds."
                 content.sound = .default
                 content.userInfo = [trackKey: track.id.uuidString]
                 content.threadIdentifier = track.id.uuidString
@@ -42,7 +42,7 @@ enum NotificationScheduler {
         await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
 
-    /// The track to clipgraph when someone taps its reminder.
+    /// The track to film when someone taps its reminder.
     static func track(of notification: UNNotification) -> UUID? {
         (notification.request.content.userInfo[trackKey] as? String).flatMap(UUID.init(uuidString:))
     }
@@ -54,13 +54,5 @@ enum NotificationScheduler {
     /// Called right after a capture so today's reminder for that track doesn't fire anyway.
     static func cancel(track: UUID, day: Day) {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["\(track.uuidString)|\(day)"])
-    }
-
-    private static func prompt(for track: Track) -> String {
-        switch track.subject {
-        case .person: "Right here, right now. It takes ten seconds."
-        case .pet: "Find them, wherever they are. It takes ten seconds."
-        case .other: "Right now is a good time. It takes ten seconds."
-        }
     }
 }

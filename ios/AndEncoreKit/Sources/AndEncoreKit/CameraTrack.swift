@@ -5,7 +5,8 @@ import Foundation
 public struct CameraTrack: Codable, Identifiable, Equatable, Sendable {
     public let id: UUID
     public let name: String
-    public let guides: Guides
+    /// How long its camera films.
+    public let clipMs: Int
     public let timezone: String
     /// The day of its newest clip.
     public var lastDay: Day?
@@ -14,13 +15,13 @@ public struct CameraTrack: Codable, Identifiable, Equatable, Sendable {
         id = track.id
         // The server allows long names, and iOS takes only 4 KB for all tracks together...
         name = String(track.name.prefix(60))
-        guides = track.guides
+        clipMs = track.clipMs
         timezone = track.timezone
         self.lastDay = lastDay
     }
 
     /// Enough to open the camera before the server has answered. Its storage and reminder are guesses.
-    public var track: Track { Track(id: id, name: name, guides: guides, timezone: timezone) }
+    public var track: Track { Track(id: id, name: name, clipMs: clipMs, timezone: timezone) }
 
     public func isTaken(at date: Date) -> Bool {
         lastDay == day(of: date)

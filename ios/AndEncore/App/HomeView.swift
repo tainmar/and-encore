@@ -59,7 +59,7 @@ struct HomeView: View {
             VStack(spacing: 0) {
                 HomeHeader { menu }
                 Spacer()
-                Notice(title: "Day one", message: "Take a clip today and another tomorrow. That's already a film.") {
+                Notice(title: "Day one", message: "Film a moment today and another tomorrow. That's already a film.") {
                     Button("Take the first clip") { takingFirst = true }.buttonStyle(.block(.lensBlue, text: .chalk))
                 }
                 Spacer()

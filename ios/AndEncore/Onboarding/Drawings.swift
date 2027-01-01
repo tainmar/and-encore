@@ -35,35 +35,48 @@ struct LensDrawing: View {
     }
 }
 
-/// People change, the eyes stay on the line.
-struct LineUpDrawing: View {
+/// A clip being filmed: the ring closes, and the picture is done. Then the next one.
+struct StopDrawing: View {
     var isPlaying = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Filming, and then a moment to look at it.
+    private static let filming = 1.5
+    private static let whole = 2.1
 
     var body: some View {
-        GeometryReader { proxy in
-            let height = proxy.size.height * 0.8
-            let width = height * 3 / 4
-            let top = proxy.size.height - height
-            ZStack(alignment: .topLeading) {
-                Rectangle().fill(Color.coal).frame(width: width, height: height)
-                    .offset(x: (proxy.size.width - width) / 2 + 14, y: top)
-                EveryHalfSecond(isPlaying: isPlaying) { PaperFace(look: $0) }
-                    .frame(width: width, height: height)
-                    .offset(x: (proxy.size.width - width) / 2, y: top - 14)
-                let line = Path { path in
-                    let y = top - 14 + height * Guides.default.eyesY
-                    path.move(to: CGPoint(x: 0, y: y))
-                    path.addLine(to: CGPoint(x: proxy.size.width, y: y))
-                }
-                // Two colours in turn: one of them shows on any background.
-                line.stroke(Color.chalk, style: StrokeStyle(lineWidth: 4, dash: [12, 12]))
-                line.stroke(Color.coal, style: StrokeStyle(lineWidth: 4, dash: [12, 12], dashPhase: 12))
+        if isPlaying && !reduceMotion {
+            TimelineView(.animation) { context in
+                let time = context.date.timeIntervalSinceReferenceDate
+                picture(
+                    look: Int((time / Self.whole).truncatingRemainder(dividingBy: 6)),
+                    progress: min(1, time.truncatingRemainder(dividingBy: Self.whole) / Self.filming)
+                )
             }
+        } else {
+            picture(look: 0, progress: 0.75)
+        }
+    }
+
+    private func picture(look: Int, progress: Double) -> some View {
+        GeometryReader { proxy in
+            let side = min(proxy.size.width * 0.78, proxy.size.height * 0.84)
+            let isDone = progress >= 1
+            ZStack {
+                Circle().fill(Color.coal)
+                Circle().inset(by: side * 0.045).trim(from: 0, to: progress)
+                    .stroke(isDone ? Color.playYellow : .chalk, lineWidth: side * 0.05)
+                    .rotationEffect(.degrees(-90))
+                PaperFace(look: look)
+                    .frame(height: side * 0.62)
+                    .overlay { Rectangle().strokeBorder(Color.chalk, lineWidth: isDone ? 8 : 0) }
+            }
+            .frame(width: side, height: side)
+            .position(x: proxy.size.width / 2, y: proxy.size.height - side / 2)
         }
     }
 }
 
-/// The play button, with the days running into it.
+/// The play button twice, with the days running into it.
 struct PlayDrawing: View {
     var isPlaying = true
 
@@ -72,9 +85,12 @@ struct PlayDrawing: View {
             let side = min(proxy.size.width * 0.9, proxy.size.height * 0.88)
             let frame = side * 0.3
             ZStack(alignment: .leading) {
-                Triangle().fill(Color.coal)
-                    .frame(width: side * 0.92, height: side)
-                    .position(x: proxy.size.width * 0.54, y: proxy.size.height * 0.52)
+                HStack(spacing: 0) {
+                    Triangle().fill(Color.coal)
+                    Triangle().fill(Color.coal)
+                }
+                .frame(width: side * 1.1, height: side)
+                .position(x: proxy.size.width * 0.52, y: proxy.size.height * 0.52)
                 EveryHalfSecond(isPlaying: isPlaying) { tick in
                     HStack(spacing: 6) {
                         ForEach(0..<6, id: \.self) { place in

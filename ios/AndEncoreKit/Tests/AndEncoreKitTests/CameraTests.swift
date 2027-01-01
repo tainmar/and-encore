@@ -44,6 +44,11 @@ struct CameraTrackTests {
 
 struct LooseClipsTests {
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private func film(_ text: String) throws -> URL {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data(text.utf8).write(to: file)
+        return file
+    }
     private var phone: LooseClips { LooseClips(in: root.appendingPathComponent("phone")) }
     private var session: LooseClips { LooseClips(in: root.appendingPathComponent("session")) }
 
@@ -51,13 +56,13 @@ struct LooseClipsTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let first = LooseClip(track: UUID(), capturedAt: Date(timeIntervalSince1970: 1))
         let second = LooseClip(track: nil, capturedAt: Date(timeIntervalSince1970: 2))
-        try session.add(second, jpeg: Data("two".utf8))
-        try session.add(first, jpeg: Data("one".utf8))
+        try session.add(second, video: film("two"))
+        try session.add(first, video: film("one"))
 
         #expect(try phone.take(from: session) == [first, second])
         #expect(phone.all() == [first, second])
-        #expect(try phone.jpeg(of: first.id) == Data("one".utf8))
-        #expect(session.all().isEmpty)
+        #expect(try String(contentsOf: phone.video(of: first.id), encoding: .utf8) == "one")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: session.folder.path).isEmpty)
         // Running it again, as every launch does, changes nothing...
         #expect(try phone.take(from: session).isEmpty)
         #expect(phone.all().count == 2)
@@ -66,26 +71,33 @@ struct LooseClipsTests {
         #expect(phone.all() == [second])
     }
 
-    @Test func keepsAPictureWithoutItsNote() throws {
+    @Test func keepsAVideoWithoutItsNote() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let clip = LooseClip(track: UUID())
-        try session.add(clip, jpeg: Data("one".utf8))
+        try session.add(clip, video: film("one"))
         try FileManager.default.removeItem(at: session.folder.appendingPathComponent("\(clip.id.uuidString).json"))
 
         let found = try #require(try phone.take(from: session).first)
         #expect(found.id == clip.id)
         #expect(found.track == nil)
         #expect(abs(found.capturedAt.timeIntervalSince(clip.capturedAt)) < 5)
-        #expect(try phone.jpeg(of: clip.id) == Data("one".utf8))
+        #expect(try String(contentsOf: phone.video(of: clip.id), encoding: .utf8) == "one")
     }
 
     @Test func leavesClipsThatCannotBeMoved() throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        try session.add(LooseClip(track: nil), jpeg: Data("one".utf8))
+        try session.add(LooseClip(track: nil), video: film("one"))
         // A file where the folder should be...
         try Data().write(to: phone.folder)
         #expect(throws: (any Error).self) { try phone.take(from: session) }
         #expect(session.all().count == 1)
+    }
+
+    @Test func ignoresHalfAVideo() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try phone.add(LooseClip(track: nil), video: film("one"))
+        try Data().write(to: phone.folder.appendingPathComponent("\(UUID().uuidString).part"))
+        #expect(phone.all().count == 1)
     }
 
     @Test func anAbsentFolderIsEmpty() {

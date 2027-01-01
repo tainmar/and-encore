@@ -1,7 +1,7 @@
 import Foundation
 
 /// An agent asked for clips that live in the user's own storage. Nothing leaves the phone until
-/// they approve; then the phone sends playback-size copies, which the server erases after 24 hours.
+/// they approve; then the phone sends copies, which the server erases after 24 hours.
 public struct ExportRequest: Decodable, Identifiable, Equatable, Sendable {
     public enum Status: String, Decodable, Sendable {
         case waitingForApproval = "waiting_for_approval"
@@ -36,11 +36,8 @@ public extension APIClient {
         try await sendEmpty("DELETE", "exports/\(id.uuidString.lowercased())")
     }
 
-    func sendCopy(_ jpeg: Data, of clip: UUID, to export: UUID) async throws {
-        let _: Empty = try await sendMultipart(
-            Self.copyPath(clip, export), method: "PUT", fields: [:],
-            file: ("clip", "\(clip.uuidString).jpg", "image/jpeg", jpeg)
-        )
+    func sendCopy(_ file: ClipFile, of clip: UUID, to export: UUID) async throws {
+        let _: Empty = try await sendMultipart(Self.copyPath(clip, export), method: "PUT", files: file.parts)
     }
 
     /// Tells the server this clip's original is gone, so the agent doesn't wait for it.

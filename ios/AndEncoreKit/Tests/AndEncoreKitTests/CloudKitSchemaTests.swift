@@ -10,8 +10,8 @@ struct CloudKitSchemaTests {
         let schema = try String(contentsOf: ios.appending(path: "cloudkit-schema.ckdb"), encoding: .utf8)
 
         let types = Set(store.matches(of: /recordType: "(\w+)"/).map { String($0.1) })
-        #expect(types == ["DailyClip"])
-        #expect(schema.contains("RECORD TYPE DailyClip ("))
+        #expect(types == ["Clip"])
+        #expect(schema.contains("RECORD TYPE Clip ("))
 
         let saved = Set(store.matches(of: /record\["(\w+)"\] =/).map { String($0.1) })
         let declared = Set(schema.matches(of: /(\w+) +(?:STRING|TIMESTAMP|ASSET),/).map { String($0.1) })

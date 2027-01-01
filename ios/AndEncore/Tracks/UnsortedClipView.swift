@@ -5,7 +5,6 @@ import SwiftUI
 struct UnsortedClipView: View {
     let clip: LooseClip
     @Environment(AppModel.self) private var model
-    @State private var image: UIImage?
     @State private var isBusy = false
     @State private var confirmDelete = false
 
@@ -15,8 +14,8 @@ struct UnsortedClipView: View {
                 Text("Whose clip is this?").font(.heading).textCase(.lowercase).accessibilityAddTraits(.isHeader)
                 Text("Taken \(clip.capturedAt.formatted(date: .abbreviated, time: .shortened)).").font(.text)
                 Color.ink.opacity(0.12)
-                    .aspectRatio(3 / 4, contentMode: .fit)
-                    .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
+                    .aspectRatio(9 / 16, contentMode: .fit)
+                    .overlay { LoopingVideo(url: model.video(of: clip), fills: true) }
                     .clipped()
                     .frame(maxHeight: 320)
                     .accessibilityHidden(true)
@@ -30,7 +29,6 @@ struct UnsortedClipView: View {
         }
         .foregroundStyle(Color.ink)
         .background(Color.paper)
-        .task { image = model.image(of: clip) }
         .confirmationDialog("Delete this clip?", isPresented: $confirmDelete) {
             Button("Delete clip", role: .destructive) { sort(into: nil) }
         } message: {

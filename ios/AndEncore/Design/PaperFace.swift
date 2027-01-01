@@ -1,8 +1,8 @@
+import AVFoundation
 import SwiftUI
 import UIKit
 
-/// Portraits cut from coloured paper, for the drawings. Whoever it is and however they change, the eyes
-/// stay on the same line: the app's promise, at the height of its real guides (eyes 0.42, mouth 0.64).
+/// Portraits cut from coloured paper, for the drawings.
 struct PaperFace: View {
     var look: Int
 
@@ -15,12 +15,48 @@ struct PaperFace: View {
     }
 
     #if targetEnvironment(simulator)
-    /// The simulator has no camera, so its clips are drawn.
+    /// The simulator has no camera, so its clips are drawn: a portrait that comes closer.
     @MainActor
-    static func clip(_ look: Int) -> UIImage? {
-        let renderer = ImageRenderer(content: PaperFace(look: look).frame(width: 900, height: 1200))
+    static func film(_ look: Int, milliseconds: Int) async -> URL? {
+        let renderer = ImageRenderer(content: PaperFace(look: look).frame(width: 1440, height: 1920))
         renderer.scale = 1
-        return renderer.uiImage
+        guard let picture = renderer.cgImage else { return nil }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mov")
+        let size = CGSize(width: 1080, height: 1920)
+        guard let writer = try? AVAssetWriter(outputURL: file, fileType: .mov) else { return nil }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: size.width, AVVideoHeightKey: size.height,
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
+            kCVPixelBufferWidthKey as String: size.width, kCVPixelBufferHeightKey as String: size.height,
+        ])
+        writer.add(input)
+        guard writer.startWriting() else { return nil }
+        writer.startSession(atSourceTime: .zero)
+        let count = milliseconds * 30 / 1000
+        for index in 0..<count {
+            while !input.isReadyForMoreMediaData, writer.status == .writing { try? await Task.sleep(for: .milliseconds(5)) }
+            var buffer: CVPixelBuffer?
+            guard let pool = adaptor.pixelBufferPool else { return nil }
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+            guard let buffer else { return nil }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            let context = CGContext(
+                data: CVPixelBufferGetBaseAddress(buffer), width: Int(size.width), height: Int(size.height), bitsPerComponent: 8,
+                bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
+            )
+            let zoom = 1 + 0.2 * CGFloat(index) / CGFloat(count)
+            let (width, height) = (1440 * zoom, 1920 * zoom)
+            context?.draw(picture, in: CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height))
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: 30))
+        }
+        writer.endSession(atSourceTime: CMTime(value: CMTimeValue(count), timescale: 30))
+        input.markAsFinished()
+        await writer.finishWriting()
+        return writer.status == .completed ? file : nil
     }
     #endif
 

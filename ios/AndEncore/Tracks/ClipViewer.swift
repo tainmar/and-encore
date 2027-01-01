@@ -2,8 +2,8 @@ import AndEncoreKit
 import SwiftUI
 import UIKit
 
-/// One clip over the whole screen, uncropped. Zoom with a pinch or a double tap, swipe sideways for the
-/// others in the order of the grid, swipe down to close, tap to hide the date.
+/// One clip over the whole screen, over and over, with its sound. Swipe sideways for the others in the order of
+/// the grid, swipe down to close, tap to hide the date.
 struct ClipViewer: View {
     let track: Track
     /// Takes the viewer away at once: it has faded out by then.
@@ -35,7 +35,11 @@ struct ClipViewer: View {
         .foregroundStyle(Color.chalk)
         .environment(\.colorScheme, .dark)
         .opacity(isShown ? 1 : 0)
-        .onAppear { withAnimation(.easeOut(duration: 0.2)) { isShown = true } }
+        .onAppear {
+            Sound.set(.film)
+            withAnimation(.easeOut(duration: 0.2)) { isShown = true }
+        }
+        .onDisappear { Sound.set(.quiet) }
         .statusBarHidden()
         .presentationBackground(.clear)
         .accessibilityAction(.escape, close)
@@ -98,7 +102,6 @@ struct ClipViewer: View {
 @Observable
 private final class ClipViewerState {
     var current: UUID
-    var isZoomed = false
     var showsBar = true
     /// How far down the clip has been pulled.
     var drag: CGFloat = 0
@@ -113,7 +116,8 @@ private struct ClipPage: View {
     let state: ClipViewerState
     let turn: (Int) -> Void
     let close: () -> Void
-    @State private var image: UIImage?
+    @State private var poster: UIImage?
+    @State private var video: URL?
     @State private var problem: LocalizedStringKey?
     @State private var attempt = 0
 
@@ -122,13 +126,20 @@ private struct ClipPage: View {
 
     var body: some View {
         ZStack {
-            if let image {
-                ZoomableImage(image: image, isCurrent: isCurrent, tap: { state.showsBar.toggle() }) { state.isZoomed = $0 }
-                    .accessibilityElement()
-                    .accessibilityAddTraits(.isImage)
-                    .accessibilityLabel(clip?.filmedOn.text ?? "")
-                    .accessibilityAdjustableAction { turn($0 == .increment ? 1 : -1) }
-                    .accessibilityAction(.escape, close)
+            if problem == nil, poster != nil || video != nil {
+                ZStack {
+                    if let poster { Image(uiImage: poster).resizable().scaledToFit() }
+                    // Only the one being looked at plays. The picture under it covers the moment it takes to start.
+                    if let video, isCurrent { LoopingVideo(url: video, isMuted: false) }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { state.showsBar.toggle() }
+                .accessibilityElement()
+                .accessibilityAddTraits(.isImage)
+                .accessibilityLabel(clip?.filmedOn.text ?? "")
+                .accessibilityAdjustableAction { turn($0 == .increment ? 1 : -1) }
+                .accessibilityAction(.escape, close)
             } else if let problem {
                 VStack(spacing: 16) {
                     Text(problem).font(.text).multilineTextAlignment(.center)
@@ -145,23 +156,22 @@ private struct ClipPage: View {
         .task(id: Load(isCurrent: isCurrent, attempt: attempt)) { await load() }
     }
 
-    /// First the copy on this phone, then the original, which can take a while to arrive. Only for the page
-    /// being looked at: originals are big.
     private func load() async {
-        guard let clip else { return }
+        guard let clip, video == nil else { return }
         problem = nil
-        let copy = await model.frame(for: clip, in: track)
-        guard !Task.isCancelled else { return }
-        if let copy { image = copy }
-        guard isCurrent else { return }
+        // There long before the clip itself, when that still has to come from its storage...
+        if poster == nil { poster = await model.thumbnail(for: clip, in: track) }
         do {
-            if let original = try await model.original(for: clip, in: track) {
-                if !Task.isCancelled { image = original }
-            } else if copy == nil {
+            guard let found = try await model.video(of: clip, in: track) else {
                 problem = "This clip is no longer in its storage."
+                return
             }
+            let sharp = await model.poster(for: clip, in: track)
+            guard !Task.isCancelled else { return }
+            poster = sharp ?? poster
+            video = found
         } catch {
-            if copy == nil && !Task.isCancelled { problem = "This clip can’t be loaded right now." }
+            if !Task.isCancelled { problem = "This clip can’t be loaded right now." }
         }
     }
 
@@ -247,12 +257,11 @@ private struct ClipPager: UIViewControllerRepresentable {
                                 previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
             guard completed, let page = pager.viewControllers?.first as? Page else { return }
             parent.state.current = page.id
-            parent.state.isZoomed = false
         }
 
-        /// Only straight down, and not while zoomed in: there a swipe moves the clip around.
+        /// Only straight down: sideways is for the pager.
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard let pull = recognizer as? UIPanGestureRecognizer, !parent.state.isZoomed else { return false }
+            guard let pull = recognizer as? UIPanGestureRecognizer else { return false }
             let velocity = pull.velocity(in: nil)
             return velocity.y > abs(velocity.x)
         }
@@ -271,101 +280,5 @@ private struct ClipPager: UIViewControllerRepresentable {
                 break
             }
         }
-    }
-}
-
-private struct ZoomableImage: UIViewRepresentable {
-    let image: UIImage
-    let isCurrent: Bool
-    let tap: () -> Void
-    let zoomed: (Bool) -> Void
-
-    func makeUIView(context: Context) -> ZoomView { ZoomView() }
-
-    func updateUIView(_ view: ZoomView, context: Context) {
-        view.tap = tap
-        view.zoomed = zoomed
-        view.image = image
-        if !isCurrent && view.zoomScale != 1 { view.zoomScale = 1 }
-    }
-}
-
-private final class ZoomView: UIScrollView, UIScrollViewDelegate {
-    var tap: () -> Void = {}
-    var zoomed: (Bool) -> Void = { _ in }
-    /// The original replaces the smaller copy in place, even while zoomed in.
-    var image: UIImage? {
-        didSet {
-            guard image !== oldValue else { return }
-            picture.image = image
-            setNeedsLayout()
-        }
-    }
-
-    private let picture = UIImageView()
-    private var fitted: (bounds: CGSize, ratio: CGFloat)?
-
-    init() {
-        super.init(frame: .zero)
-        delegate = self
-        maximumZoomScale = 5
-        showsVerticalScrollIndicator = false
-        showsHorizontalScrollIndicator = false
-        contentInsetAdjustmentBehavior = .never
-        addSubview(picture)
-
-        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
-        double.numberOfTapsRequired = 2
-        let single = UITapGestureRecognizer(target: self, action: #selector(tapped))
-        single.require(toFail: double)
-        addGestureRecognizer(double)
-        addGestureRecognizer(single)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        fit()
-        center()
-    }
-
-    /// In the middle for as long as it is smaller than the screen. With insets, because `zoom(to:)` misses its
-    /// spot when the clip itself is moved.
-    private func center() {
-        let x = max(0, (bounds.width - contentSize.width) / 2), y = max(0, (bounds.height - contentSize.height) / 2)
-        let inset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
-        if contentInset != inset { contentInset = inset }
-    }
-
-    /// Again only when the screen turns or folds, or for a clip of another shape: a copy's sides are rounded,
-    /// so its shape differs a little from the original's.
-    private func fit() {
-        guard let size = image?.size, size.width > 0, size.height > 0, bounds.width > 0, bounds.height > 0 else { return }
-        let ratio = size.width / size.height
-        if let fitted, fitted.bounds == bounds.size, abs(fitted.ratio / ratio - 1) < 0.01 { return }
-        fitted = (bounds.size, ratio)
-        zoomScale = 1
-        let scale = min(bounds.width / size.width, bounds.height / size.height)
-        picture.frame = CGRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale)
-        contentSize = picture.frame.size
-        center()
-        contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
-    }
-
-    func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
-
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { center() }
-
-    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) { zoomed(scale > 1.01) }
-
-    @objc private func tapped() { tap() }
-
-    @objc private func doubleTapped(_ recognizer: UITapGestureRecognizer) {
-        if zoomScale > 1.01 { return setZoomScale(1, animated: true) }
-        let point = recognizer.location(in: picture)
-        let size = CGSize(width: bounds.width / 2.5, height: bounds.height / 2.5)
-        zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: true)
     }
 }

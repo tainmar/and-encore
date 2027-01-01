@@ -1,14 +1,14 @@
 import AndEncoreKit
 import Foundation
 
-/// Durable home for a track's pixels. The server only ever sees images for `andEncoreCloud`
+/// Durable home for a track's pixels. The server only ever sees videos for `andEncoreCloud`
 /// tracks (and, transiently, agent imports waiting in the inbox).
 protocol ClipStore: Sendable {
-    /// Saves the image and returns an opaque reference to find it again. Named after the clip ID,
+    /// Saves a copy of the video and returns an opaque reference to find it again. Named after the clip ID,
     /// never the day: several clips can share a day.
-    func save(_ jpeg: Data, clip: UUID, track: Track, day: Day, capturedAt: Date) async throws -> String
+    func save(_ video: URL, clip: UUID, track: Track, day: Day, capturedAt: Date) async throws -> String
     func load(_ reference: String) async throws -> Data
-    /// Succeeds if the image is already gone. Throws `CancellationError` if the person says no.
+    /// Succeeds if the clip is already gone. Throws `CancellationError` if the person says no.
     func delete(_ reference: String) async throws
 }
 
@@ -32,7 +32,6 @@ enum ClipStoreError: LocalizedError {
 extension StorageKind {
     var store: ClipStore {
         switch self {
-        case .photos: AlbumStore()
         case .icloud: ICloudStore()
         case .googleDrive: GoogleDriveStore()
         case .andEncoreCloud: AndEncoreCloudStore()
@@ -40,10 +39,10 @@ extension StorageKind {
     }
 }
 
-/// Pixels go up with the clip record itself (see `AppModel.capture`), so there is nothing to save
+/// Videos go up with the clip record itself (see `AppModel.capture`), so there is nothing to save
 /// separately; loading follows the short-lived signed URL the API returns.
 struct AndEncoreCloudStore: ClipStore {
-    func save(_ jpeg: Data, clip: UUID, track: Track, day: Day, capturedAt: Date) async throws -> String { "server" }
+    func save(_ video: URL, clip: UUID, track: Track, day: Day, capturedAt: Date) async throws -> String { "server" }
 
     func load(_ reference: String) async throws -> Data {
         guard let url = URL(string: reference) else { throw ClipStoreError.notFound }

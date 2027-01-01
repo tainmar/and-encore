@@ -2,26 +2,26 @@ import AndEncoreKit
 import AVFoundation
 import SwiftUI
 
-/// Camera with the track's guides and an onion skin of the most recent frame, so today's clip
-/// lines up with yesterday's before alignment even has to fix it.
+/// One tap films for as long as the track's clips last, and stops by itself. The last moment of the clip before
+/// can show through, for those who want one clip to run into the next.
 struct CaptureView: View {
     private let opened: Track
-    /// The first clip is taken before there is a track to put it in, so it goes here instead: with nil
+    /// The first clip is filmed before there is a track to put it in, so it goes here instead: with nil
     /// for "later", and whether it is a selfie.
-    var onFirstClip: (@MainActor (UIImage?, Bool) async -> Void)?
+    var onFirstClip: (@MainActor (URL?, Bool) async -> Void)?
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @StateObject private var camera = CameraController()
 
-    @State private var showGuides = true
-    @State private var ghostOpacity = 0.35
-    @State private var ghost: UIImage?
-    @State private var captured: UIImage?
-    /// Of the clip just taken, so that saving it twice doesn't add it twice.
+    @State private var showsLast = false
+    @State private var last: UIImage?
+    @State private var filmed: URL?
+    /// Of the clip just filmed, so that saving it twice doesn't add it twice.
     @State private var clipID = UUID()
+    @State private var hasFailed = false
     @State private var isSaving = false
 
-    init(track: Track, onFirstClip: (@MainActor (UIImage?, Bool) async -> Void)? = nil) {
+    init(track: Track, onFirstClip: (@MainActor (URL?, Bool) async -> Void)? = nil) {
         opened = track
         self.onFirstClip = onFirstClip
     }
@@ -38,7 +38,7 @@ struct CaptureView: View {
         VStack(spacing: 0) {
             if tracks.count > 1 {
                 TrackChips(tracks: tracks, selected: track.id) { model.chooseCamera(for: $0.id) }
-                    .disabled(isSaving)
+                    .disabled(isSaving || camera.isBusy)
                     .padding(.vertical, 12)
             }
             Spacer(minLength: 0)
@@ -46,40 +46,39 @@ struct CaptureView: View {
                 if camera.accessDenied {
                     noAccess
                 } else {
-                    // Stays under the clip just taken: removing the preview of a running camera sets the
+                    // Stays under the clip just filmed: removing the preview of a running camera sets the
                     // camera up again on the main thread, and nothing is drawn until that is done.
                     CameraPreview(camera: camera)
-                    if let captured {
-                        Image(uiImage: captured).resizable().scaledToFill()
-                    } else if let ghost {
-                        Image(uiImage: ghost).resizable().scaledToFill().opacity(ghostOpacity)
+                    if let filmed {
+                        Color.coal
+                        LoopingVideo(url: filmed, isMuted: false)
+                    } else if let last, showsLast {
+                        Image(uiImage: last).resizable().scaledToFill().opacity(0.4).allowsHitTesting(false)
                     }
                 }
-                if showGuides && !camera.accessDenied { GuidesOverlay(guides: track.guides) }
             }
-            .aspectRatio(3 / 4, contentMode: .fit)
+            .aspectRatio(9 / 16, contentMode: .fit)
             .clipped()
             Spacer(minLength: 0)
 
-            VStack(spacing: 20) {
-                if captured == nil {
-                    aids.frame(minHeight: 48)
+            VStack(spacing: 12) {
+                if filmed == nil {
+                    hint.frame(minHeight: 48)
                     shutter
                 } else {
-                    Text(isFirst ? "Every clip after this one lines up with it." : "Keep this one?")
-                        .font(.text)
-                        .frame(minHeight: 48)
+                    Text("Keep this one?").font(.text).frame(minHeight: 48)
                     HStack(spacing: 12) {
-                        Button("Retake") { captured = nil }
+                        Button("Retake", action: discard)
                             .buttonStyle(.block(.chalk.opacity(0.18), text: .chalk))
                         Button(isSaving ? "Saving…" : "Use clip") { save() }
                             .buttonStyle(.block(.lensBlue, text: .chalk))
                     }
                     .disabled(isSaving)
-                    .frame(height: 88)
+                    .frame(height: 92)
                 }
             }
-            .padding(20)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
         .foregroundStyle(Color.chalk)
         .tint(.chalk)
@@ -89,10 +88,10 @@ struct CaptureView: View {
         .preferredColorScheme(.dark)
         .task { await camera.start() }
         // Again for another track, and once the clips are there: the camera can open before them.
-        .task(id: [model.clips[track.id]?.last?.id.uuidString, track.storage.rawValue]) {
-            ghost = nil
-            guard let last = model.clips[track.id]?.last, let frame = await model.frame(for: last, in: track) else { return }
-            if !Task.isCancelled { ghost = frame }
+        .task(id: [model.clips[track.id]?.last?.id.uuidString, showsLast.description]) {
+            last = nil
+            guard showsLast, let clip = model.clips[track.id]?.last, let frame = await model.lastFrame(of: clip, in: track) else { return }
+            if !Task.isCancelled { last = frame }
         }
         .onDisappear { camera.stop() }
     }
@@ -108,32 +107,34 @@ struct CaptureView: View {
         .padding(24)
     }
 
-    /// The first time there is nothing to line up with yet, so the lines need a word.
-    @ViewBuilder
-    private var aids: some View {
-        if isFirst {
-            Text("Eyes on the top line, mouth on the other.").font(.text).multilineTextAlignment(.center)
-        } else {
-            HStack(spacing: 12) {
-                if ghost != nil {
-                    Image(systemName: "square.on.square.dashed").accessibilityHidden(true)
-                    Slider(value: $ghostOpacity, in: 0...0.8).accessibilityLabel("Previous clip overlay")
-                } else {
-                    Spacer()
-                }
-                Button { showGuides.toggle() } label: {
-                    Image(systemName: "grid")
+    private var hint: some View {
+        HStack(spacing: 12) {
+            Text(message).font(.text).frame(maxWidth: .infinity, alignment: isFirst ? .center : .leading)
+                .multilineTextAlignment(isFirst ? .center : .leading)
+            if !isFirst, model.clips[track.id]?.isEmpty == false {
+                Button { showsLast.toggle() } label: {
+                    Image(systemName: "square.on.square.dashed")
                         .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(showGuides ? Color.coal : .chalk)
+                        .foregroundStyle(showsLast ? Color.coal : .chalk)
                         .frame(width: 48, height: 48)
-                        .background(showGuides ? Color.chalk : .clear)
+                        .background(showsLast ? Color.chalk : .clear)
                         .border(Color.chalk, width: 2)
                 }
                 .buttonStyle(.tile)
-                .accessibilityLabel("Guides")
-                .accessibilityAddTraits(showGuides ? .isSelected : [])
+                .accessibilityLabel("Show the end of the last clip")
+                .accessibilityAddTraits(showsLast ? .isSelected : [])
             }
         }
+    }
+
+    private var message: LocalizedStringKey {
+        if hasFailed { return "That didn’t work. Try again." }
+        if showsLast { return "Start where the last one ended." }
+        return "Tap once. It stops after \(Self.seconds(track.clipMs)) s."
+    }
+
+    static func seconds(_ milliseconds: Int) -> String {
+        (Double(milliseconds) / 1000).formatted(.number.precision(.fractionLength(0...1)))
     }
 
     private var shutter: some View {
@@ -146,27 +147,30 @@ struct CaptureView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel(isFirst ? "Later" : "Close")
-            .disabled(isSaving)
+            .disabled(isSaving || camera.isBusy)
             Spacer()
-            Button { Task { await filmClip() } } label: { Lens().frame(width: 88) }
-                .buttonStyle(.tile)
-                .disabled(!camera.isAuthorized || camera.isCapturing)
-                .opacity(camera.isAuthorized ? 1 : 0.35)
-                .accessibilityLabel("Take clip")
+            Shutter(camera: camera, milliseconds: track.clipMs) { Task { await film() } }
             Spacer()
             Button { camera.flip() } label: {
                 Image(systemName: "arrow.triangle.2.circlepath.camera.fill").font(.system(size: 24))
                     .frame(width: 72, height: 72)
                     .contentShape(Rectangle())
             }
-            .disabled(!camera.isAuthorized)
+            .disabled(!camera.isAuthorized || camera.isBusy)
             .accessibilityLabel("Switch camera")
         }
     }
 
-    private func filmClip() async {
-        captured = await camera.capture().flatMap(UIImage.init(data:))
+    private func film() async {
+        let clip = await camera.film(milliseconds: track.clipMs)
+        hasFailed = clip == nil
+        filmed = clip
         clipID = UUID()
+    }
+
+    private func discard() {
+        if let filmed { try? FileManager.default.removeItem(at: filmed) }
+        filmed = nil
     }
 
     private func close() {
@@ -177,18 +181,21 @@ struct CaptureView: View {
     }
 
     private func save() {
-        guard let captured else { return }
+        guard let filmed else { return }
         camera.stop()
         isSaving = true
         Task {
             if let onFirstClip {
-                await onFirstClip(captured, camera.position == .front)
+                await onFirstClip(filmed, camera.position == .front)
+                discard()
             } else {
                 // On the phone, that is: it goes up after this.
-                let isSaved = await model.capture(captured, for: track, source: .camera, id: clipID)
+                let isSaved = await model.capture(filmed, for: track, source: .camera, id: clipID)
                 isSaving = false
                 // Closing would lose the only copy. The reason is on screen by now...
-                if isSaved { dismiss() } else { await camera.start() }
+                guard isSaved else { return await camera.start() }
+                dismiss()
+                discard()
             }
         }
     }

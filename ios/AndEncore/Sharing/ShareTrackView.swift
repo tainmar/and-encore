@@ -2,7 +2,7 @@ import AndEncoreKit
 import SwiftUI
 
 /// Who is on a track, and how to add people. Sharing needs and-encore Cloud: contributors can't
-/// write into the owner's Photos library, iCloud or Drive, so a device-storage track moves first.
+/// write into the owner's iCloud or Drive, so a track kept there moves first.
 struct ShareTrackView: View {
     let track: Track
     @Environment(AppModel.self) private var model

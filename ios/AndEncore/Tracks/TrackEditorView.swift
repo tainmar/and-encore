@@ -7,7 +7,6 @@ struct TrackEditorView: View {
     @State var track: Track
     @State private var confirmDelete = false
     @State private var isSaving = false
-    @State private var latest: UIImage?
     @State private var isCustomizing = false
     @State private var copiesToAlbum = false
     @State private var copyPlace = AlbumStore.copyPlace
@@ -36,14 +35,6 @@ struct TrackEditorView: View {
                 if track.isOwner {
                     Section {
                         TextField("Name", text: $track.name).font(.heading)
-                        Picker("Who", selection: $track.subject) {
-                            Text("Person").tag(Subject.person)
-                            Text("Pet").tag(Subject.pet)
-                            Text("Something else").tag(Subject.other)
-                        }
-                        .onChange(of: track.subject) { _, subject in
-                            if isNew { track.guides = subject == .pet ? .pet : .default }
-                        }
                     }
                 }
 
@@ -51,20 +42,10 @@ struct TrackEditorView: View {
                     Section {
                         Button("Customize") { withAnimation { isCustomizing = true } }
                     } footer: {
-                        Text("\(track.reminder.text). Clips in your iCloud. You can change both now or later.")
+                        Text("\(track.reminder.text). Clips of \(CaptureView.seconds(track.clipMs)) seconds, in your iCloud. You can change it all now or later.")
                     }
                 } else {
                     settings
-                }
-
-                if !isNew && track.isOwner {
-                    Section {
-                        GuidesEditor(guides: $track.guides, sample: latest)
-                    } header: {
-                        Text("Line up faces")
-                    } footer: {
-                        Text("Drag the lines to where the eyes and mouth usually are. The camera shows them, to take every clip the same way.")
-                    }
                 }
 
                 if !isNew && track.isOwner {
@@ -96,10 +77,7 @@ struct TrackEditorView: View {
                 Button("Open Settings", action: openSettings)
                 Button("Not now", role: .cancel) {}
             } message: {
-                Text("In Settings, tap Clips. Full Access lets & encore make an album. Add Photos Only saves your clips without one.")
-            }
-            .task {
-                if let last = model.clips[track.id]?.last { latest = await model.frame(for: last, in: track) }
+                Text("In Settings, tap Photos. Full Access lets & encore make an album. Add Photos Only saves your clips without one.")
             }
             .confirmationDialog("Delete \(track.name)?", isPresented: $confirmDelete) {
                 Button("Delete track", role: .destructive) {
@@ -137,6 +115,16 @@ struct TrackEditorView: View {
             }
         }
 
+        if track.isOwner {
+            Section {
+                BlockPicker("A clip lasts", selection: $track.clipMs, lengths)
+            } header: {
+                Text("A clip lasts")
+            } footer: {
+                Text("How long the camera films before it stops by itself. Clips you already have stay as they are.")
+            }
+        }
+
         if track.isShared {
             Section {
                 Toggle("Alert me when someone adds a clip", isOn: $track.notifyNewClips)
@@ -149,9 +137,6 @@ struct TrackEditorView: View {
             Section {
                 Picker("Keep clips in", selection: $track.storage) {
                     Text("iCloud").tag(StorageKind.icloud)
-                    if saved?.storage == .photos {
-                        Text("Apple Photos").tag(StorageKind.photos)
-                    }
                     if Config.googleClientID != nil || track.storage == .googleDrive {
                         Text("Google Drive").tag(StorageKind.googleDrive)
                     }
@@ -163,18 +148,16 @@ struct TrackEditorView: View {
             }
         }
 
-        if track.storage != .photos {
-            Section {
-                Toggle("Also save to Apple Photos", isOn: Binding(get: { copiesToAlbum }, set: setCopiesToAlbum))
-            } footer: {
-                if copiesToAlbum && copyPlace == .library {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Clips you take on this iPhone also go to your library, without an album. An album needs Full Access to Clips.")
-                        Button("Open Settings", action: openSettings).font(.strong).underline()
-                    }
-                } else {
-                    Text("Clips you take on this iPhone also go to an album named after the track. Deleting them there changes nothing here.")
+        Section {
+            Toggle("Also save to Apple Photos", isOn: Binding(get: { copiesToAlbum }, set: setCopiesToAlbum))
+        } footer: {
+            if copiesToAlbum && copyPlace == .library {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Clips you take on this iPhone also go to your library, without an album. An album needs Full Access to Photos.")
+                    Button("Open Settings", action: openSettings).font(.strong).underline()
                 }
+            } else {
+                Text("Clips you take on this iPhone also go to an album named after the track. Deleting them there changes nothing here.")
             }
         }
     }
@@ -198,15 +181,18 @@ struct TrackEditorView: View {
         UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
     }
 
+    /// An agent can choose any length from 1 to 2 seconds, so the one it chose is offered too.
+    private var lengths: [(Int, LocalizedStringKey)] {
+        Set(ClipLength.choices + [track.clipMs]).sorted().map { ($0, "\(CaptureView.seconds($0)) s") }
+    }
+
     private var storageFooter: String {
         if track.isShared { return "Shared tracks stay on & encore's servers." }
         let place = switch track.storage {
         case .icloud: "In your private iCloud. They follow you to a new iPhone."
-        case .photos: "In an album in Apple Photos, where a new iPhone can't find them again."
         case .googleDrive: "In an & encore folder in your Drive."
         case .andEncoreCloud: "On & encore's servers. Needed to share with family."
         }
-        if isStorageFixed && track.storage == .photos { return "\(place) You can move them to iCloud from the track's screen." }
         return isStorageFixed ? "\(place) This can't change once the track has clips, unless you share it." : place
     }
 }

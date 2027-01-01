@@ -7,17 +7,19 @@ import UIKit
 /// "& encore/<track>" folder the user owns. Uses the narrow `drive.file` scope: the app only ever
 /// sees files it created.
 struct GoogleDriveStore: ClipStore {
-    func save(_ jpeg: Data, clip: UUID, track: Track, day: Day, capturedAt: Date) async throws -> String {
+    func save(_ video: URL, clip: UUID, track: Track, day: Day, capturedAt: Date) async throws -> String {
         let token = try await GoogleAuth.shared.accessToken()
         let folder = try await folderID(path: ["& encore", track.name], token: token)
 
+        let video = try Data(contentsOf: video)
+        let format = ClipFormat(of: video)
         let boundary = "and-encore-\(UUID().uuidString)"
-        let metadata = try JSONSerialization.data(withJSONObject: ["name": "\(day)_\(clip.uuidString.prefix(8)).jpg", "parents": [folder]])
+        let metadata = try JSONSerialization.data(withJSONObject: ["name": "\(day)_\(clip.uuidString.prefix(8)).\(format.fileExtension)", "parents": [folder]])
         var body = Data()
         body.append("--\(boundary)\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n")
         body.append(metadata)
-        body.append("\r\n--\(boundary)\r\nContent-Type: image/jpeg\r\n\r\n")
-        body.append(jpeg)
+        body.append("\r\n--\(boundary)\r\nContent-Type: \(format.contentType)\r\n\r\n")
+        body.append(video)
         body.append("\r\n--\(boundary)--\r\n")
 
         var request = URLRequest(url: URL(string: "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id")!)
@@ -59,18 +61,6 @@ struct GoogleDriveStore: ClipStore {
                 parent = id
                 continue
             }
-            // A folder made under the app's old name is renamed, so nobody ends up with two...
-            if parent == "root", let id = try await existingFolder("and-encore", in: parent, token: token) {
-                var rename = URLRequest(url: URL(string: "https://www.googleapis.com/drive/v3/files/\(id)?fields=id")!)
-                rename.httpMethod = "PATCH"
-                rename.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-                rename.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                rename.httpBody = try JSONSerialization.data(withJSONObject: ["name": name])
-                _ = try await Self.json(for: rename)
-                parent = id
-                continue
-            }
-
             var create = URLRequest(url: URL(string: "https://www.googleapis.com/drive/v3/files?fields=id")!)
             create.httpMethod = "POST"
             create.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

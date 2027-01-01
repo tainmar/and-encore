@@ -1,6 +1,4 @@
 import AndEncoreKit
-import ImageIO
-import Photos
 import PhotosUI
 import SwiftUI
 
@@ -14,6 +12,7 @@ struct TrackDetailView: View {
     @State private var picking = false
     @State private var picked: [PhotosPickerItem] = []
     @State private var adding: (done: Int, total: Int)?
+    @State private var cutting: LongVideos?
     @State private var deleting: Clip?
     @State private var opened: Clip?
 
@@ -42,13 +41,11 @@ struct TrackDetailView: View {
                     .tint(.frameRed)
                     .padding(16)
                 }
-                if track.storage == .photos && track.isOwner && model.hasStoredClips(in: track) {
-                    MoveToICloudOffer(track: track)
-                } else if let home, Playback.dayCount(clips) >= 3, !model.milestones.declinedSecondTrack {
+                if let home, Playback.dayCount(clips) >= 3, !model.milestones.declinedSecondTrack {
                     SecondTrackOffer(accept: { home.show(.newTrack) }, decline: model.declineSecondTrack)
                 }
                 if clips.count > 1, let first = clips.first {
-                    Text("Since \(first.filmedOn.text)")
+                    Text("Since \(first.filmedOn.text), \(Duration.seconds(Playback.duration(clips).rounded()).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))) of film")
                         .font(.strong)
                         .padding(.horizontal, 16)
                         .padding(.top, 24)
@@ -66,8 +63,10 @@ struct TrackDetailView: View {
         .toolbar { if home == nil { menu } }
         .sheet(isPresented: $editing) { TrackEditorView(track: track) }
         .sheet(isPresented: $sharing) { ShareTrackView(track: track) }
+        .sheet(item: $cutting) { long in CutView(videos: long.videos, track: track) }
         .fullScreenCover(item: $opened) { clip in ClipViewer(clip: clip, in: track, remove: closeClip) }
-        .photosPicker(isPresented: $picking, selection: $picked, maxSelectionCount: 500, matching: .images, photoLibrary: .shared())
+        .photosPicker(isPresented: $picking, selection: $picked, maxSelectionCount: 500, matching: .any(of: [.videos, .livePhotos]),
+                      preferredItemEncoding: .current, photoLibrary: .shared())
         .confirmationDialog("Delete this clip?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             presenting: deleting) { clip in
             Button("Delete clip", role: .destructive) { Task { await model.delete(clip, in: track) } }
@@ -84,8 +83,9 @@ struct TrackDetailView: View {
             guard !items.isEmpty else { return }
             picked = []
             Task {
-                await LibraryImporter.add(items, to: track, model: model) { done in adding = (done, items.count) }
+                let long = await LibraryImporter.add(items, to: track, model: model) { done in adding = (done, items.count) }
                 adding = nil
+                if !long.isEmpty { cutting = LongVideos(videos: long) }
             }
         }
     }
@@ -104,7 +104,7 @@ struct TrackDetailView: View {
     private var menu: some View {
         Menu {
             Section {
-                Button("Add old clips", systemImage: "photo.on.rectangle") { picking = true }.disabled(adding != nil)
+                Button("Add videos and Live Photos", systemImage: "photo.on.rectangle") { picking = true }.disabled(adding != nil)
                 Button("Share with family", systemImage: "person.badge.plus") { sharing = true }
                 Button("Customize", systemImage: "slider.horizontal.3") { editing = true }
             }
@@ -175,7 +175,7 @@ private struct Today: View {
         HStack(spacing: 0) {
             Group {
                 if let today {
-                    Button { open(today) } label: { Thumbnail(clip: today, track: track, isLarge: true) }
+                    Button { open(today) } label: { Live(clip: today, track: track) }
                         .buttonStyle(.tile)
                         .accessibilityLabel("Today’s clip")
                 } else {
@@ -247,7 +247,7 @@ private struct Today: View {
                 .buttonStyle(.tile)
                 .accessibilityLabel("Last clip, \(last.filmedOn.text)")
         } else {
-            Color.coal.overlay { Mark().padding(24) }
+            Color.coal.overlay { Mark().padding(20) }
         }
     }
 
@@ -255,7 +255,12 @@ private struct Today: View {
         NavigationLink { PlayerView(track: track) } label: {
             Color.playYellow
                 .overlay(alignment: .topTrailing) {
-                    Triangle().fill(Color.coal).frame(width: 42, height: 48).padding(12).opacity(clips.count > 1 ? 1 : 0.3)
+                    HStack(spacing: 0) {
+                        Triangle().fill(Color.coal).frame(width: 30, height: 40)
+                        Triangle().fill(Color.coal).frame(width: 30, height: 40)
+                    }
+                    .padding(12)
+                    .opacity(clips.count > 1 ? 1 : 0.3)
                 }
                 .overlay(alignment: .bottomLeading) {
                     Text(clips.count > 1 ? "play" : "from\nclip two").font(.small).foregroundStyle(Color.coal).padding(12)
@@ -309,10 +314,10 @@ private struct SecondTrackOffer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Who else is changing?").font(.heading).textCase(.lowercase)
-            Text("You can follow a child, a parent or the dog too, each with their own film.").font(.text)
+            Text("What else is worth a film?").font(.heading).textCase(.lowercase)
+            Text("A child, the dog, the garden: each can have a track and a film of its own.").font(.text)
             HStack(spacing: 12) {
-                Button("Add someone", action: accept).buttonStyle(.block(.coal, text: .chalk))
+                Button("Add a track", action: accept).buttonStyle(.block(.coal, text: .chalk))
                 Button("No thanks", action: decline).buttonStyle(.block(.coal.opacity(0.12), text: .coal))
             }
         }
@@ -322,50 +327,30 @@ private struct SecondTrackOffer: View {
     }
 }
 
-/// For tracks from when Apple Photos was a storage of its own.
-private struct MoveToICloudOffer: View {
+/// Today's clip plays on the home screen, without sound: it is what the app is for.
+private struct Live: View {
+    let clip: Clip
     let track: Track
     @Environment(AppModel.self) private var model
-    @State private var progress: (done: Int, total: Int)?
-    @State private var missing = 0
+    @State private var video: URL?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Keep these for your next iPhone").font(.heading).textCase(.lowercase)
-            Text("This track's clips are in Apple Photos, where a new iPhone can't find them again. In your iCloud, they follow you. The album stays as it is, and new clips still go there too.")
-                .font(.text)
-            if let progress {
-                ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1))) {
-                    Text("Copying \(progress.done) of \(progress.total)… Keep the app open.")
-                }
-                .tint(.coal)
-            } else {
-                Button("Move to iCloud", action: start).buttonStyle(.block(.coal, text: .chalk))
-            }
-            if missing > 0 {
-                Text("^[\(missing) clip](inflect: true) can't be found on this iPhone, so nothing has moved. Try again on the iPhone that took them, or delete them.")
-                    .font(.small)
-            }
-        }
-        .foregroundStyle(Color.coal)
-        .padding(16)
-        .background(Color.playYellow)
+        Thumbnail(clip: clip, track: track)
+            .overlay { if let video { LoopingVideo(url: video, fills: true) } }
+            .clipped()
+            .task(id: clip.id) { video = await model.playable(clip, in: track) }
     }
+}
 
-    private func start() {
-        progress = (0, 0)
-        Task {
-            missing = await model.moveToICloud(track) { done, total in progress = (done, total) }
-            progress = nil
-        }
-    }
+/// Picked videos that still have to be cut.
+private struct LongVideos: Identifiable {
+    let id = UUID()
+    let videos: [LongVideo]
 }
 
 private struct Thumbnail: View {
     let clip: Clip
     let track: Track
-    /// Too big on screen for the grid's small copy.
-    var isLarge = false
     @Environment(AppModel.self) private var model
     @State private var image: UIImage?
 
@@ -376,59 +361,10 @@ private struct Thumbnail: View {
             }
             .clipped()
             .task(id: clip.id) {
-                image = isLarge ? await model.frame(for: clip, in: track) : await model.thumbnail(for: clip, in: track)
+                image = await model.thumbnail(for: clip, in: track)
             }
             // The grid keeps the state of cells it scrolled past...
             .onDisappear { image = nil }
     }
 }
 
-/// Backfills from the user's library, dated by when each clip was taken, in the track's zone. Every
-/// picked clip is added, even several from one day; only re-picking the exact same shot
-/// (same capture instant) is skipped.
-enum LibraryImporter {
-    @MainActor
-    static func add(_ items: [PhotosPickerItem], to track: Track, model: AppModel, progress: (Int) -> Void) async {
-        // The picker works without this, but then ClipKit won't say when a clip was taken...
-        _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-        var taken = Set((model.clips[track.id] ?? []).map { $0.capturedAt.timeIntervalSince1970.rounded() })
-        var skipped = 0
-
-        await ScreenAwake.during {
-            for (index, item) in items.enumerated() {
-                progress(index)
-                let known = libraryDate(of: item)
-                if let known, taken.contains(known.timeIntervalSince1970.rounded()) { continue }
-                guard let data = try? await item.loadTransferable(type: Data.self),
-                      let image = UIImage(data: data),
-                      let date = known ?? exifDate(in: data, timeZone: track.timeZone)
-                else {
-                    skipped += 1
-                    continue
-                }
-                guard taken.insert(date.timeIntervalSince1970.rounded()).inserted else { continue }
-                await model.capture(image, for: track, source: .library, capturedAt: date)
-            }
-        }
-        if skipped > 0 {
-            model.lastError = "\(skipped) of \(items.count) clips were not added: they couldn't be opened, or don't say when they were taken."
-        }
-    }
-
-    private static func libraryDate(of item: PhotosPickerItem) -> Date? {
-        item.itemIdentifier.flatMap { PHAsset.fetchAssets(withLocalIdentifiers: [$0], options: nil).firstObject?.creationDate }
-    }
-
-    private static func exifDate(in data: Data, timeZone: TimeZone) -> Date? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
-              let taken = exif[kCGImagePropertyExifDateTimeOriginal] as? String
-        else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
-        return formatter.date(from: taken)
-    }
-}

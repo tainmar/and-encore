@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 /// The look is Bauhaus, by its own rule: Kandinsky gave each basic shape one colour. The app does three
-/// things, and each keeps its shape and colour everywhere. Taking a clip is the blue circle (a lens),
-/// a clip taken is the red square (a frame), playing is the yellow triangle.
+/// things, and each keeps its shape and colour everywhere. Filming is the blue circle (a lens), a clip is the
+/// red square (a frame), playing is the yellow triangle. There are two triangles in the mark: and encore.
 /// Corners are square, type is Futura, big type is lowercase.
 extension Color {
     // The pigments are the same in light and dark.
@@ -59,7 +59,7 @@ struct Triangle: Shape {
     }
 }
 
-/// Lens, frame, play: also a face. It blinks while the app is busy.
+/// Lens, frame, play and play again: also a face. It blinks while the app is busy.
 struct Mark: View {
     var blinks = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -91,9 +91,11 @@ struct Mark: View {
                 .frame(width: 344 * unit, height: 344 * unit)
                 .scaleEffect(y: shut ? 0.12 : 1)
                 .position(x: 612 * unit, y: 172 * unit)
-            Triangle().fill(Color.playYellow)
-                .frame(width: 312 * unit, height: 304 * unit)
-                .position(x: 416 * unit, y: 564 * unit)
+            ForEach(0..<2, id: \.self) { place in
+                Triangle().fill(Color.playYellow)
+                    .frame(width: 312 * unit, height: 304 * unit)
+                    .position(x: (236 + 312 * CGFloat(place)) * unit, y: 564 * unit)
+            }
         }
     }
 }
