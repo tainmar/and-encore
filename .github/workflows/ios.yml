@@ -62,7 +62,16 @@ jobs:
     # fake server. The pictures are the "screens" artifact of the run: the way to see the app without a Mac.
     screens:
         runs-on: xcode-27
-        timeout-minutes: 75
+        timeout-minutes: 45
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - { device: 'iPhone 17 Pro', appearance: light }
+                    # The smallest iPhone that runs this iOS, where everything is the tightest fit.
+                    - { device: 'iPhone SE (3rd generation)', appearance: dark }
+                    # Folds, and ignores that the app is portrait-only.
+                    - { device: 'iPhone Duo', appearance: light }
         defaults:
             run:
                 working-directory: ios
@@ -75,29 +84,39 @@ jobs:
                   path: ~/Library/Developer/Xcode/DerivedData/**/SourcePackages
                   key: spm-${{ hashFiles('ios/project.yml') }}
             - name: Walk through the app
+              env:
+                  DEVICE: ${{ matrix.device }}
+                  APPEARANCE: ${{ matrix.appearance }}
               run: |
                   python3 AndEncoreUITests/fake-server.py > server.log 2>&1 &
-                  status=0
-                  walk() {
-                      device=$(xcrun simctl create "$1" "$1")
-                      xcrun simctl bootstatus "$device" -b
-                      xcrun simctl ui "$device" appearance "$2"
-                      xcodebuild test \
-                          -project AndEncore.xcodeproj \
-                          -scheme AndEncore \
-                          -destination "id=$device" \
-                          -resultBundlePath "build/$1, $2.xcresult" \
-                          -skipPackagePluginValidation \
-                          >> build.log 2>&1 || status=$?
-                      xcrun simctl shutdown "$device"
-                  }
-                  walk "iPhone 17 Pro" light
-                  # The smallest iPhone that runs this iOS, where everything is the tightest fit.
-                  walk "iPhone SE (3rd generation)" dark
-                  # Folds, and ignores that the app is portrait-only.
-                  walk "iPhone Duo" light
+                  device=$(xcrun simctl create "$DEVICE" "$DEVICE")
+                  xcrun simctl bootstatus "$device" -b
+                  xcrun simctl ui "$device" appearance "$APPEARANCE"
+                  xcodebuild test \
+                      -project AndEncore.xcodeproj \
+                      -scheme AndEncore \
+                      -destination "id=$device" \
+                      -resultBundlePath "build/$DEVICE, $APPEARANCE.xcresult" \
+                      -skipPackagePluginValidation \
+                      > build.log 2>&1 && status=0 || status=$?
                   grep -E '(error|warning): |Test Case|Executed|^Screen ' build.log | awk '!seen[$0]++' || true
                   exit $status
+            # Where the app crashed, which the test only reports as "crashed".
+            - name: Show the crashes
+              if: failure()
+              run: |
+                  python3 - <<'PYTHON'
+                  import json, pathlib
+                  for path in (pathlib.Path.home() / "Library/Logs/DiagnosticReports").rglob("*.ips"):
+                      report = json.loads(path.read_text().split("\n", 1)[1])
+                      print(path.name, report.get("exception"), report.get("termination"), report.get("asi"))
+                      images = report.get("usedImages", [])
+                      crashed = [thread for thread in report.get("threads", []) if thread.get("triggered")]
+                      for frames in [report.get("lastExceptionBacktrace", [])] + [thread["frames"] for thread in crashed]:
+                          print("  --")
+                          for frame in frames[:40]:
+                              print("  ", images[frame["imageIndex"]].get("name"), frame.get("symbol"), frame.get("sourceFile"), frame.get("sourceLine"))
+                  PYTHON
             - name: Collect the pictures
               if: always()
               run: |
@@ -117,8 +136,10 @@ jobs:
             - uses: actions/upload-artifact@v7
               if: always()
               with:
-                  name: screens
+                  name: screens, ${{ matrix.device }}
                   path: ios/build/screens
             - name: Show the build log on failure
               if: failure()
-              run: tail -n 200 build.log
+              run: |
+                  grep -A 120 '^On screen: ' build.log | cut -c1-240 || true
+                  tail -n 200 build.log

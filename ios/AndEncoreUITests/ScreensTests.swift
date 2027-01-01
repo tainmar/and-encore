@@ -13,6 +13,12 @@ final class ScreensTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// What was on screen when something failed, for whoever only has the log.
+    override func record(_ issue: XCTIssue) {
+        if app.state == .runningForeground { print("On screen: \(app.debugDescription)") }
+        super.record(issue)
+    }
+
     /// Introduction, first clip, reminders, sign-in. The clip is taken before there is an account, and
     /// must be there once there is one.
     func testFirstRun() {
