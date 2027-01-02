@@ -382,16 +382,24 @@ final class ScreensTests: XCTestCase {
     /// opens nothing, and a page further when the icon isn't on the one that shows.
     private func openShortcuts() {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let icon = springboard.icons["& encore"].firstMatch
+        // Several at times, on pages that don't show: those have no frame, and asking whether one can be tapped fails.
+        func iconInView(within seconds: Double) -> XCUIElement? {
+            let (start, screen) = (Date(), springboard.frame)
+            repeat {
+                let all = springboard.icons.matching(identifier: "& encore").allElementsBoundByIndex
+                if let found = all.first(where: { $0.exists && !$0.frame.isEmpty && screen.contains($0.frame) && $0.isHittable }) { return found }
+                Thread.sleep(forTimeInterval: 1)
+            } while Date().timeIntervalSince(start) < seconds
+            return nil
+        }
         let offered = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Luna'")).firstMatch
         var isHome = false
         for _ in 0..<4 {
             if !isHome {
                 XCUIDevice.shared.press(.home)
-                if !icon.waitForExistence(timeout: 5) { springboard.activate() }
+                if iconInView(within: 5) == nil { springboard.activate() }
             }
-            // It is there before the home screen has settled...
-            guard icon.wait(for: \.isHittable, toEqual: true, timeout: 15) else {
+            guard let icon = iconInView(within: 10) else {
                 springboard.swipeLeft()
                 isHome = true // Home again would go back to the first page.
                 continue
