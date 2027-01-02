@@ -187,7 +187,7 @@ final class ScreensTests: XCTestCase {
         scroll(to: copies)
         XCTAssertEqual(copies.value as? String, "0")
         keep("40 customize, storage")
-        copies.switches.firstMatch.tap()
+        turnOn(copies)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let access = springboard.buttons["Allow Full Access"].firstMatch
         XCTAssert(access.waitForExistence(timeout: 30), "iOS didn't ask for the library")
@@ -210,7 +210,7 @@ final class ScreensTests: XCTestCase {
         open("Customize")
         let copies = app.switches["Also save to Apple Photos"]
         scroll(to: copies)
-        copies.switches.firstMatch.tap()
+        turnOn(copies)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let refuse = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Don'")).firstMatch
         XCTAssert(refuse.waitForExistence(timeout: 30), "iOS didn't ask for the library")
@@ -223,7 +223,7 @@ final class ScreensTests: XCTestCase {
         XCTAssertEqual(copies.value as? String, "0")
 
         // The second time, the app asks only to add clips, which iOS still puts to the person...
-        copies.switches.firstMatch.tap()
+        turnOn(copies)
         let add = springboard.buttons["Allow"].firstMatch
         XCTAssert(add.waitForExistence(timeout: 10), "iOS didn't ask to only add to the library")
         add.tap()
@@ -368,19 +368,37 @@ final class ScreensTests: XCTestCase {
         return Int(row.label.components(separatedBy: ", ")[1].prefix { $0.isNumber })
     }
 
+    /// A tap on a switch gets lost at times...
+    private func turnOn(_ toggle: XCUIElement) {
+        for _ in 0..<3 where toggle.value as? String != "1" {
+            toggle.switches.firstMatch.tap()
+            let isOn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
+            _ = XCTWaiter.wait(for: [isOn], timeout: 5)
+        }
+        XCTAssertEqual(toggle.value as? String, "1", "the switch stays off")
+    }
+
     /// The home button does nothing on iPhone Duo, where the home screen has to be asked for. Again when the long press
-    /// opens nothing, as on an icon that is still flying in.
+    /// opens nothing, and a page further when the icon isn't on the one that shows.
     private func openShortcuts() {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let icon = springboard.icons["& encore"].firstMatch
         let offered = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Luna'")).firstMatch
-        for _ in 0..<3 {
-            XCUIDevice.shared.press(.home)
-            if !icon.waitForExistence(timeout: 5) { springboard.activate() }
-            guard icon.waitForExistence(timeout: 10) else { continue }
-            for _ in 0..<5 where !icon.wait(for: \.isHittable, toEqual: true, timeout: 3) { springboard.swipeLeft() }
+        var isHome = false
+        for _ in 0..<4 {
+            if !isHome {
+                XCUIDevice.shared.press(.home)
+                if !icon.waitForExistence(timeout: 5) { springboard.activate() }
+            }
+            // It is there before the home screen has settled...
+            guard icon.wait(for: \.isHittable, toEqual: true, timeout: 15) else {
+                springboard.swipeLeft()
+                isHome = true // Home again would go back to the first page.
+                continue
+            }
             icon.press(forDuration: 1.5)
             if offered.waitForExistence(timeout: 10) { return }
+            isHome = false
         }
         XCTFail("no shortcuts on the icon: \(springboard.debugDescription)")
     }

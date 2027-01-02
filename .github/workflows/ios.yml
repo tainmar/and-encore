@@ -143,5 +143,5 @@ jobs:
             - name: Show the build log on failure
               if: failure()
               run: |
-                  grep -A 120 '^On screen: ' build.log | cut -c1-240 || true
+                  grep -A 250 '^On screen: ' build.log | cut -c1-240 || true
                   tail -n 200 build.log
