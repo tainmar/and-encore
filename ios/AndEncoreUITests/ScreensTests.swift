@@ -256,8 +256,9 @@ final class ScreensTests: XCTestCase {
     }
 
     /// A Live Photo of three seconds becomes a clip by itself, and a video of six is cut by hand. Both are put in the
-    /// simulator's library beforehand, and keep the day they were filmed.
-    func testImport() {
+    /// simulator's library beforehand, and keep the day they were filmed. Named to run before the tests that save clips
+    /// to the library, where this would pick one of those.
+    func testAddingFromTheLibrary() {
         app.resetAuthorizationStatus(for: .photos)
         signIn(as: "album-\(UUID())")
         XCTAssert(app.buttons["Take today’s clip"].waitForExistence(timeout: 20))
