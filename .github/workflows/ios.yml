@@ -2,10 +2,7 @@ name: iOS
 
 on:
     push:
-        branches: [main]
-        paths: ['ios/**', 'backend/docs/home.html', '.github/workflows/ios.yml']
-    pull_request:
-        paths: ['ios/**', 'backend/docs/home.html', '.github/workflows/ios.yml']
+        branches: [claude/duo-home-screen]
 
 permissions:
     contents: read
@@ -15,49 +12,6 @@ concurrency:
     cancel-in-progress: true
 
 jobs:
-    # The shared logic is platform-free on purpose, so it's tested on Linux on every push.
-    kit:
-        runs-on: ubuntu-latest
-        container: swift:6.4
-        defaults:
-            run:
-                working-directory: ios/AndEncoreKit
-        steps:
-            - uses: actions/checkout@v7
-            - run: swift test
-
-    # The app itself: generate the project, then compile it for the simulator, without signing. Release
-    # matters on its own: it compiles the #if !DEBUG paths. `screens` compiles Debug.
-    app:
-        runs-on: xcode-27
-        timeout-minutes: 40
-        defaults:
-            run:
-                working-directory: ios
-        steps:
-            - uses: actions/checkout@v7
-            - run: brew install xcodegen
-            - run: xcodegen generate
-            - uses: actions/cache@v5
-              with:
-                  path: ~/Library/Developer/Xcode/DerivedData/**/SourcePackages
-                  key: spm-${{ hashFiles('ios/project.yml') }}
-            - name: Build
-              run: |
-                  xcodebuild build \
-                      -project AndEncore.xcodeproj \
-                      -scheme AndEncore \
-                      -configuration Release \
-                      -destination 'generic/platform=iOS Simulator' \
-                      -skipPackagePluginValidation \
-                      CODE_SIGNING_ALLOWED=NO \
-                      > build.log 2>&1 && status=0 || status=$?
-                  grep -E '(error|warning): ' build.log | sort -u || true
-                  exit $status
-            - name: Show the build log on failure
-              if: failure()
-              run: tail -n 200 build.log
-
     # Compiles Debug, then walks through the first run and the main screens in the simulator, against a
     # fake server. The pictures are the "screens" artifact of the run: the way to see the app without a Mac.
     screens:
@@ -67,9 +21,6 @@ jobs:
             fail-fast: false
             matrix:
                 include:
-                    - { device: 'iPhone 17 Pro', appearance: light }
-                    # The smallest iPhone that runs this iOS, where everything is the tightest fit.
-                    - { device: 'iPhone SE (3rd generation)', appearance: dark }
                     # Folds, and ignores that the app is portrait-only.
                     - { device: 'iPhone Duo', appearance: light }
         defaults:
@@ -98,8 +49,9 @@ jobs:
                       -destination "id=$device" \
                       -resultBundlePath "build/$DEVICE, $APPEARANCE.xcresult" \
                       -skipPackagePluginValidation \
+                      -only-testing:AndEncoreUITests/ScreensTests/testTry \
                       > build.log 2>&1 && status=0 || status=$?
-                  grep -E '(error|warning): |Test Case|Executed|^Screen ' build.log | awk '!seen[$0]++' || true
+                  grep -E 'error: |Test Case|TRY' build.log | awk '!seen[$0]++' || true
                   exit $status
             # Where the app crashed, which the test only reports as "crashed".
             - name: Show the crashes

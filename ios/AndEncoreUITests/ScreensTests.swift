@@ -331,6 +331,32 @@ final class ScreensTests: XCTestCase {
 
     /// Again when the simulator misses the home button or the long press: iPhone Duo can stay in the app after the
     /// first press, and a press on an icon that is still flying in opens nothing.
+    func testTry() {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        func look(_ name: String) {
+            Thread.sleep(forTimeInterval: 3)
+            print("TRY \(name): app \(app.state.rawValue), springboard \(springboard.state.rawValue), frame \(springboard.frame)")
+            for icon in springboard.icons.allElementsBoundByIndex { print("TRY   icon \(icon.label) \(icon.frame) \(icon.isHittable)") }
+        }
+        signIn(as: "several")
+        look("in the app")
+        XCUIDevice.shared.press(.home)
+        look("home")
+        XCUIDevice.shared.press(.home)
+        look("home twice")
+        springboard.activate()
+        look("activated")
+        springboard.swipeLeft()
+        look("swiped left")
+        springboard.swipeRight()
+        springboard.swipeRight()
+        look("swiped right")
+        app.terminate()
+        look("app closed")
+        XCUIDevice.shared.press(.home)
+        look("app closed, home")
+    }
+
     private func openShortcuts() {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let icon = springboard.icons["& encore"].firstMatch
