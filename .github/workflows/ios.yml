@@ -51,10 +51,10 @@ jobs:
                       -destination "id=$device" \
                       -resultBundlePath "build/$DEVICE, $APPEARANCE.xcresult" \
                       -skipPackagePluginValidation \
-                      -only-testing:AndEncoreUITests/ScreensTests/testShortcutsOnTheIcon \
                       -only-testing:AndEncoreUITests/ScreensTests/testImport \
                       > build.log 2>&1 && status=0 || status=$?
                   grep -E 'error: |Test Case|TRY' build.log | awk '!seen[$0]++' || true
+                  xcrun simctl spawn "$device" log show --last 30m --predicate 'eventMessage CONTAINS "TRY "' | cut -c1-900 || true
                   exit $status
             # Where the app crashed, which the test only reports as "crashed".
             - name: Show the crashes

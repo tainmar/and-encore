@@ -17,7 +17,7 @@ struct LongVideo: Identifiable {
 /// of photos into a film in one go. Videos of 1 to 2 seconds go in as they are, and longer ones come back to be cut.
 enum LibraryImporter {
     @MainActor
-    static func add(_ items: [PhotosPickerItem], to track: Track, model: AppModel, progress: (Int) -> Void) async -> [LongVideo] {
+    static func add(_ items: [PhotosPickerItem], to track: Track, model: AppModel, progress: (Int) -> Void) async -> (long: [LongVideo], problem: String?) {
         // The picker works without this, but then iOS won't say when something was filmed...
         _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         var known = Set((model.clips[track.id] ?? []).map { $0.capturedAt.timeIntervalSince1970.rounded() })
@@ -53,10 +53,9 @@ enum LibraryImporter {
                 try? FileManager.default.removeItem(at: file)
             }
         }
-        if skipped > 0 {
-            model.lastError = "\(skipped) of \(items.count) were not added: they couldn't be opened, are shorter than a second, or don't say when they were filmed."
-        }
-        return long
+        let problem = skipped == 0 ? nil :
+            "\(skipped) of \(items.count) were not added: they couldn't be opened, are shorter than a second, or don't say when they were filmed."
+        return (long, problem)
     }
 
     /// Nil for all of it. It always becomes a new file, which leaves the place it was filmed behind.
@@ -78,8 +77,13 @@ enum LibraryImporter {
 
     /// A copy of its video. From iCloud, that can take a while.
     private static func load(_ item: PhotosPickerItem) async -> (file: URL, isLive: Bool)? {
-        if item.supportedContentTypes.contains(where: { $0.conforms(to: .livePhoto) }),
-           let photo = try? await item.loadTransferable(type: PHLivePhoto.self) {
+        NSLog("TRY types %@", "\(item.supportedContentTypes)")
+        do {
+            let found = try await item.loadTransferable(type: PHLivePhoto.self)
+            NSLog("TRY live %@", "\(String(describing: found)) \(found.map { PHAssetResource.assetResources(for: $0) } ?? [])")
+        } catch { NSLog("TRY live error %@", "\(error)") }
+        // Asked of everything: what a picked item says it can be leaves Live Photos out at times.
+        if let photo = try? await item.loadTransferable(type: PHLivePhoto.self) {
             return await video(of: photo).map { ($0, true) }
         }
         return try? await item.loadTransferable(type: Movie.self).map { ($0.file, false) }
