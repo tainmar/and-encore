@@ -255,6 +255,44 @@ final class ScreensTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 5), "the clip wasn't copied")
     }
 
+    /// A Live Photo of three seconds becomes a clip by itself, and a video of six is cut by hand. Both are put in the
+    /// simulator's library beforehand, and keep the day they were filmed.
+    func testImport() {
+        app.resetAuthorizationStatus(for: .photos)
+        signIn(as: "album-\(UUID())")
+        XCTAssert(app.buttons["Take today’s clip"].waitForExistence(timeout: 20))
+        XCTAssert(app.descendants(matching: .any)["8 clips"].exists)
+        open("Add videos and Live Photos")
+
+        func inLibrary(_ kind: String) -> XCUIElement {
+            app.images.matching(NSPredicate(format: "label BEGINSWITH[c] %@", kind)).firstMatch
+        }
+        XCTAssert(inLibrary("Live Photo").waitForExistence(timeout: 30), "no Live Photo in the library")
+        inLibrary("Live Photo").tap()
+        inLibrary("Video").tap()
+        keep("60 picking from the library")
+        app.buttons["Add"].firstMatch.tap()
+        let access = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Full Access"].firstMatch
+        XCTAssert(access.waitForExistence(timeout: 30), "iOS didn't ask for the library")
+        access.tap()
+
+        let add = app.buttons["Add this moment"]
+        XCTAssert(add.waitForExistence(timeout: 60), "the long video didn't come up to be cut")
+        keep("61 cutting a long video")
+        app.buttons["Half a second later"].tap()
+        add.tap()
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '1 moment added'")).firstMatch.waitForExistence(timeout: 60))
+        app.buttons["Done"].tap()
+
+        XCTAssert(app.descendants(matching: .any)["10 clips"].waitForExistence(timeout: 30), "not both were added")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        for day in [3, 5] {
+            let date = Calendar.current.date(from: DateComponents(year: 2026, month: 6, day: day))!
+            scroll(to: app.buttons[date.formatted(date: .abbreviated, time: .omitted)])
+        }
+        keep("62 home, with what was imported")
+    }
+
     func testAccountWithSeveralTracks() {
         signIn(as: "several")
         XCTAssert(app.staticTexts["Luna"].waitForExistence(timeout: 20))
@@ -329,16 +367,17 @@ final class ScreensTests: XCTestCase {
         return Int(row.label.components(separatedBy: ", ")[1].prefix { $0.isNumber })
     }
 
-    /// Again when the simulator misses the home button or the long press: iPhone Duo can stay in the app after the
-    /// first press, and a press on an icon that is still flying in opens nothing.
+    /// The home button does nothing on iPhone Duo, where the home screen has to be asked for. Again when the long press
+    /// opens nothing, as on an icon that is still flying in.
     private func openShortcuts() {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let icon = springboard.icons["& encore"].firstMatch
         let offered = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Luna'")).firstMatch
         for _ in 0..<3 {
             XCUIDevice.shared.press(.home)
+            if !icon.waitForExistence(timeout: 5) { springboard.activate() }
             guard icon.waitForExistence(timeout: 10) else { continue }
-            for _ in 0..<5 where !icon.isHittable { springboard.swipeLeft() }
+            for _ in 0..<5 where !icon.wait(for: \.isHittable, toEqual: true, timeout: 3) { springboard.swipeLeft() }
             icon.press(forDuration: 1.5)
             if offered.waitForExistence(timeout: 10) { return }
         }

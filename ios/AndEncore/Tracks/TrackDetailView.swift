@@ -13,6 +13,8 @@ struct TrackDetailView: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var adding: (done: Int, total: Int)?
     @State private var cutting: LongVideos?
+    /// What couldn't be imported, for after the cutting.
+    @State private var importProblem: String?
     @State private var deleting: Clip?
     @State private var opened: Clip?
 
@@ -63,7 +65,7 @@ struct TrackDetailView: View {
         .toolbar { if home == nil { menu } }
         .sheet(isPresented: $editing) { TrackEditorView(track: track) }
         .sheet(isPresented: $sharing) { ShareTrackView(track: track) }
-        .sheet(item: $cutting) { long in CutView(videos: long.videos, track: track) }
+        .sheet(item: $cutting, onDismiss: { if let importProblem { model.lastError = importProblem } }) { long in CutView(videos: long.videos, track: track) }
         .fullScreenCover(item: $opened) { clip in ClipViewer(clip: clip, in: track, remove: closeClip) }
         .photosPicker(isPresented: $picking, selection: $picked, maxSelectionCount: 500, matching: .any(of: [.videos, .livePhotos]),
                       preferredItemEncoding: .current, photoLibrary: .shared())
@@ -83,9 +85,10 @@ struct TrackDetailView: View {
             guard !items.isEmpty else { return }
             picked = []
             Task {
-                let long = await LibraryImporter.add(items, to: track, model: model) { done in adding = (done, items.count) }
+                let (long, problem) = await LibraryImporter.add(items, to: track, model: model) { done in adding = (done, items.count) }
                 adding = nil
-                if !long.isEmpty { cutting = LongVideos(videos: long) }
+                // An alert and the sheet at once, and only one of them shows...
+                if long.isEmpty { model.lastError = problem } else { (importProblem, cutting) = (problem, LongVideos(videos: long)) }
             }
         }
     }

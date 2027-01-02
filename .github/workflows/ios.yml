@@ -92,6 +92,8 @@ jobs:
                   device=$(xcrun simctl create "$DEVICE" "$DEVICE")
                   xcrun simctl bootstatus "$device" -b
                   xcrun simctl ui "$device" appearance "$APPEARANCE"
+                  swift AndEncoreUITests/make-live-photo.swift AndEncoreUITests/library/live.mp4 "$RUNNER_TEMP"
+                  xcrun simctl addmedia "$device" AndEncoreUITests/library/long.mp4 "$RUNNER_TEMP/live.jpg" "$RUNNER_TEMP/live.mov"
                   xcodebuild test \
                       -project AndEncore.xcodeproj \
                       -scheme AndEncore \

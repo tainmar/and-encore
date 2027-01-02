@@ -84,7 +84,7 @@ targets:
     platform: iOS
     sources:
       - path: AndEncoreUITests
-        excludes: ["*.py"]
+        excludes: ["*.py", "make-live-photo.swift"]
     dependencies:
       - target: AndEncore
     settings:
