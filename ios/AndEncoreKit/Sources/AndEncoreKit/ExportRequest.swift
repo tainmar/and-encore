@@ -1,0 +1,51 @@
+import Foundation
+
+/// An agent asked for clips that live in the user's own storage. Nothing leaves the phone until
+/// they approve; then the phone sends copies, which the server erases after 24 hours.
+public struct ExportRequest: Decodable, Identifiable, Equatable, Sendable {
+    public enum Status: String, Decodable, Sendable {
+        case waitingForApproval = "waiting_for_approval"
+        case copying, ready, declined, expired
+    }
+
+    public var id: UUID
+    public var trackId: UUID
+    /// The name of the agent that asked, for example "Claude".
+    public var requestedBy: String
+    public var status: Status
+    public var total: Int
+    public var ready: Int
+    public var missing: Int
+    /// The clips this phone still has to send, in playback order.
+    public var waitingClipIds: [UUID]
+    public var expiresAt: Date
+}
+
+public extension APIClient {
+    /// Requests for clips only a phone has: to approve, being sent, or sent and not yet erased.
+    func exportRequests() async throws -> [ExportRequest] {
+        try await send("GET", "exports")
+    }
+
+    func approveExport(_ id: UUID) async throws -> ExportRequest {
+        try await send("POST", "exports/\(id.uuidString.lowercased())/approval", json: [:])
+    }
+
+    /// Declines a request, or stops an approved one: the server erases what was already sent.
+    func declineExport(_ id: UUID) async throws {
+        try await sendEmpty("DELETE", "exports/\(id.uuidString.lowercased())")
+    }
+
+    func sendCopy(_ file: ClipFile, of clip: UUID, to export: UUID) async throws {
+        let _: Empty = try await sendMultipart(Self.copyPath(clip, export), method: "PUT", files: file.parts)
+    }
+
+    /// Tells the server this clip's original is gone, so the agent doesn't wait for it.
+    func reportMissing(_ clip: UUID, in export: UUID) async throws {
+        let _: Empty = try await send("PUT", Self.copyPath(clip, export), json: [:])
+    }
+
+    private static func copyPath(_ clip: UUID, _ export: UUID) -> String {
+        "exports/\(export.uuidString.lowercased())/clips/\(clip.uuidString.lowercased())"
+    }
+}

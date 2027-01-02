@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleDisplayName</key><string>&amp; encore</string>
+	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>UILaunchScreen</key><dict/>
+	<key>UIApplicationSupportsIndirectInputEvents</key><true/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array><string>UIInterfaceOrientationPortrait</string></array>
+	<key>NSCameraUsageDescription</key>
+	<string>&amp; encore uses the camera to film your clips.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>&amp; encore records the sound of your clips.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>&amp; encore reads the dates of the videos and Live Photos you add, and saves your clips to an album if you ask for it.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>&amp; encore saves your clips to your library if you ask for it.</string>
+	<key>AndEncoreAPIURL</key><string>$(AND_ENCORE_API_URL)</string>
+	<key>SentryDSN</key><string>$(SENTRY_DSN)</string>
+	<key>ITSAppUsesNonExemptEncryption</key><false/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- Debug builds talk to a local server over http; everything else is https -->
+		<key>NSAllowsLocalNetworking</key><true/>
+	</dict>
+	<key>GoogleClientID</key><string></string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<!-- Replace with your reversed Google iOS client ID (com.googleusercontent.apps.XXXX) -->
+			<array><string>land.procrastination.and-encore.oauth</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>land.procrastination.and-encore.join</string>
+			<key>CFBundleURLSchemes</key>
+			<!-- and-encore://join/ABCD-EFGH, the join page's fallback when a Universal Link didn't open the app -->
+			<array><string>and-encore</string></array>
+		</dict>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array><string>remote-notification</string></array>
+</dict>
+</plist>

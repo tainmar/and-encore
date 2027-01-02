@@ -1,0 +1,147 @@
+name: iOS
+
+on:
+    push:
+        branches: [main]
+        paths: ['ios/**', 'backend/docs/home.html', '.github/workflows/ios.yml']
+    pull_request:
+        paths: ['ios/**', 'backend/docs/home.html', '.github/workflows/ios.yml']
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ios-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    # The shared logic is platform-free on purpose, so it's tested on Linux on every push.
+    kit:
+        runs-on: ubuntu-latest
+        container: swift:6.4
+        defaults:
+            run:
+                working-directory: ios/AndEncoreKit
+        steps:
+            - uses: actions/checkout@v7
+            - run: swift test
+
+    # The app itself: generate the project, then compile it for the simulator, without signing. Release
+    # matters on its own: it compiles the #if !DEBUG paths. `screens` compiles Debug.
+    app:
+        runs-on: xcode-27
+        timeout-minutes: 40
+        defaults:
+            run:
+                working-directory: ios
+        steps:
+            - uses: actions/checkout@v7
+            - run: brew install xcodegen
+            - run: xcodegen generate
+            - uses: actions/cache@v5
+              with:
+                  path: ~/Library/Developer/Xcode/DerivedData/**/SourcePackages
+                  key: spm-${{ hashFiles('ios/project.yml') }}
+            - name: Build
+              run: |
+                  xcodebuild build \
+                      -project AndEncore.xcodeproj \
+                      -scheme AndEncore \
+                      -configuration Release \
+                      -destination 'generic/platform=iOS Simulator' \
+                      -skipPackagePluginValidation \
+                      CODE_SIGNING_ALLOWED=NO \
+                      > build.log 2>&1 && status=0 || status=$?
+                  grep -E '(error|warning): ' build.log | sort -u || true
+                  exit $status
+            - name: Show the build log on failure
+              if: failure()
+              run: tail -n 200 build.log
+
+    # Compiles Debug, then walks through the first run and the main screens in the simulator, against a
+    # fake server. The pictures are the "screens" artifact of the run: the way to see the app without a Mac.
+    screens:
+        runs-on: xcode-27
+        timeout-minutes: 60
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - { device: 'iPhone 17 Pro', appearance: light }
+                    # The smallest iPhone that runs this iOS, where everything is the tightest fit.
+                    - { device: 'iPhone SE (3rd generation)', appearance: dark }
+                    # Folds, and ignores that the app is portrait-only.
+                    - { device: 'iPhone Duo', appearance: light }
+        defaults:
+            run:
+                working-directory: ios
+        steps:
+            - uses: actions/checkout@v7
+            - run: brew install xcodegen
+            - run: xcodegen generate
+            - uses: actions/cache@v5
+              with:
+                  path: ~/Library/Developer/Xcode/DerivedData/**/SourcePackages
+                  key: spm-${{ hashFiles('ios/project.yml') }}
+            - name: Walk through the app
+              env:
+                  DEVICE: ${{ matrix.device }}
+                  APPEARANCE: ${{ matrix.appearance }}
+              run: |
+                  python3 AndEncoreUITests/fake-server.py > server.log 2>&1 &
+                  device=$(xcrun simctl create "$DEVICE" "$DEVICE")
+                  xcrun simctl bootstatus "$device" -b
+                  xcrun simctl ui "$device" appearance "$APPEARANCE"
+                  swift AndEncoreUITests/make-live-photo.swift AndEncoreUITests/library/live.mp4 "$RUNNER_TEMP"
+                  xcrun simctl addmedia "$device" AndEncoreUITests/library/long.mp4 "$RUNNER_TEMP/live.jpg" "$RUNNER_TEMP/live.mov"
+                  xcodebuild test \
+                      -project AndEncore.xcodeproj \
+                      -scheme AndEncore \
+                      -destination "id=$device" \
+                      -resultBundlePath "build/$DEVICE, $APPEARANCE.xcresult" \
+                      -skipPackagePluginValidation \
+                      > build.log 2>&1 && status=0 || status=$?
+                  grep -E '(error|warning): |Test Case|Executed|^Screen ' build.log | awk '!seen[$0]++' || true
+                  exit $status
+            # Where the app crashed, which the test only reports as "crashed".
+            - name: Show the crashes
+              if: failure()
+              run: |
+                  python3 - <<'PYTHON'
+                  import json, pathlib
+                  for path in (pathlib.Path.home() / "Library/Logs/DiagnosticReports").rglob("*.ips"):
+                      report = json.loads(path.read_text().split("\n", 1)[1])
+                      print(path.name, report.get("exception"), report.get("termination"), report.get("asi"))
+                      images = report.get("usedImages", [])
+                      crashed = [thread for thread in report.get("threads", []) if thread.get("triggered")]
+                      for frames in [report.get("lastExceptionBacktrace", [])] + [thread["frames"] for thread in crashed]:
+                          print("  --")
+                          for frame in frames[:40]:
+                              print("  ", images[frame["imageIndex"]].get("name"), frame.get("symbol"), frame.get("sourceFile"), frame.get("sourceLine"))
+                  PYTHON
+            - name: Collect the pictures
+              if: always()
+              run: |
+                  python3 - <<'PYTHON'
+                  import json, pathlib, shutil, subprocess
+                  for result in pathlib.Path("build").glob("*.xcresult"):
+                      export, screens = pathlib.Path("build/export", result.stem), pathlib.Path("build/screens", result.stem)
+                      for each in (export, screens):
+                          each.mkdir(parents=True)
+                      subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", result, "--output-path", export], check=True)
+                      for test in json.loads((export / "manifest.json").read_text()):
+                          for each in test["attachments"]:
+                              if each["exportedFileName"].endswith(".png"):
+                                  name = each["suggestedHumanReadableName"].split("_0_")[0]
+                                  shutil.copy(export / each["exportedFileName"], screens / f"{name}.png")
+                  PYTHON
+            - uses: actions/upload-artifact@v7
+              if: always()
+              with:
+                  name: screens, ${{ matrix.device }}
+                  path: ios/build/screens
+            - name: Show the build log on failure
+              if: failure()
+              run: |
+                  grep -A 250 '^On screen: ' build.log | cut -c1-240 || true
+                  tail -n 200 build.log
