@@ -117,7 +117,7 @@ struct RandomTimesDrawing: View {
         GeometryReader { proxy in
             let isRandom = reminder.mode == .random
             let labels: CGFloat = isRandom ? 64 : 0
-            let column = (proxy.size.width - 48 - labels) / 7
+            let column = max(proxy.size.width - 48 - labels, 0) / 7
             let size = min(column * 0.86, 44)
             let height = proxy.size.height - size
             ZStack(alignment: .topLeading) {

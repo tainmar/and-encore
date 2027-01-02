@@ -41,10 +41,16 @@ def account(tracks, days):
 
 
 ME, LUNA, REX = track("Me", 0), track("Luna", 1, members_count=3), track("Rex", 2)
-ACCOUNTS = {
-    "one": account([ME], [[ago for ago in range(1, 34) if ago not in (3, 11, 12)]]),
-    "several": account([ME, LUNA, REX], [range(1, 34), range(0, 22), range(0, 9)]),
-}
+# By token and day: a run that goes past midnight must still have clips of today.
+ACCOUNTS = {}
+
+
+def new_account(token):
+    if token == "one":
+        return account([ME], [[ago for ago in range(1, 34) if ago not in (3, 11, 12)]])
+    if token == "several":
+        return account([ME, LUNA, REX], [range(1, 34), range(0, 22), range(0, 9)])
+    return account([ME], [range(1, 9)]) if token.startswith(("album", "slow")) else account([], [])
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -63,7 +69,10 @@ class Handler(BaseHTTPRequestHandler):
             file = CLIPS / pathlib.Path(path[1]).name
             return self.answer(file.read_bytes(), "video/mp4" if file.suffix == ".mp4" else "image/jpeg")
         token = self.headers["Authorization"].removeprefix("Bearer ")
-        mine = ACCOUNTS.setdefault(token, account([ME], [range(1, 9)]) if token.startswith(("album", "slow")) else account([], []))
+        key = (token, datetime.now(timezone.utc).date())
+        if key not in ACCOUNTS:
+            ACCOUNTS[key] = new_account(token)
+        mine = ACCOUNTS[key]
         match (self.command, path):
             case ("GET", ["me"]):
                 self.answer({"id": 1, "name": "Ada", "email": "ada@example.com"})

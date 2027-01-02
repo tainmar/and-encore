@@ -62,7 +62,7 @@ jobs:
     # fake server. The pictures are the "screens" artifact of the run: the way to see the app without a Mac.
     screens:
         runs-on: xcode-27
-        timeout-minutes: 45
+        timeout-minutes: 60
         strategy:
             fail-fast: false
             matrix:

@@ -1,5 +1,6 @@
 import AndEncoreKit
 @preconcurrency import AVFoundation
+import CoreImage
 import UIKit
 
 /// A track's clips one after the other, as one thing that plays, scrubs and turns into a file.
@@ -18,12 +19,15 @@ struct Film: @unchecked Sendable {
         let clip: Clip
         let start: CMTime
         let end: CMTime
+        /// From the clip's own picture to its place on the canvas, counted from the top left.
+        fileprivate let placing: CGAffineTransform
     }
 
     let scenes: [Scene]
     let canvas: FilmCanvas
     private let composition: AVComposition
     private let pictures: AVVideoComposition
+    private let pictureTrack: CMPersistentTrackID
     private let sound: AVAudioMix
 
     var duration: Double { composition.duration.seconds }
@@ -64,13 +68,14 @@ struct Film: @unchecked Sendable {
 
             let end = now + range.duration
             let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: picture)
-            layer.setTransform(Self.transform(size: size, turn: turn, canvas: canvas, fills: options.fills), at: now)
+            let placing = Self.transform(size: size, turn: turn, canvas: canvas, fills: options.fills)
+            layer.setTransform(placing, at: now)
             let instruction = AVMutableVideoCompositionInstruction()
             instruction.timeRange = CMTimeRange(start: now, end: end)
             instruction.layerInstructions = [layer]
             instruction.backgroundColor = UIColor(white: 0.08, alpha: 1).cgColor
             instructions.append(instruction)
-            scenes.append(Scene(clip: clip, start: now, end: end))
+            scenes.append(Scene(clip: clip, start: now, end: end, placing: placing))
             now = end
         }
         guard !scenes.isEmpty else { return nil }
@@ -92,6 +97,7 @@ struct Film: @unchecked Sendable {
         self.canvas = canvas
         self.composition = composition
         self.pictures = pictures
+        pictureTrack = picture.trackID
         self.sound = mix
     }
 
@@ -159,33 +165,25 @@ struct Film: @unchecked Sendable {
         }
     }
 
-    /// Core Animation draws the dates into the file. A player refuses a composition that has this.
+    /// Drawn by our own compositor: Core Animation's tool for this crashes in the simulator, so no test could see it.
     @MainActor
     private func withDates() -> AVVideoComposition {
         guard let copy = pictures.mutableCopy() as? AVMutableVideoComposition else { return pictures }
-        let size = copy.renderSize
-        let (whole, video, caption) = (CALayer(), CALayer(), CALayer())
-        whole.frame = CGRect(origin: .zero, size: size)
-        video.frame = whole.frame
-        // Counted from the bottom here. All captions are equally wide, so none gets stretched.
-        let strip = CGSize(width: size.width, height: 96)
-        caption.frame = CGRect(x: 0, y: size.height * 0.05, width: strip.width, height: strip.height)
-
-        var drawn: [Day: CGImage] = [:]
-        for day in Set(scenes.map(\.clip.filmedOn)) { drawn[day] = Self.caption(day.text, size: strip) }
-        let change = CAKeyframeAnimation(keyPath: "contents")
-        change.calculationMode = .discrete
-        change.values = scenes.compactMap { drawn[$0.clip.filmedOn] }
-        change.keyTimes = scenes.map { NSNumber(value: $0.start.seconds / duration) } + [1]
-        change.duration = duration
-        change.beginTime = AVCoreAnimationBeginTimeAtZero
-        change.isRemovedOnCompletion = false
-        change.fillMode = .both
-        caption.add(change, forKey: "dates")
-
-        whole.addSublayer(video)
-        whole.addSublayer(caption)
-        copy.animationTool = AVVideoCompositionCoreAnimationTool(postProcessingAsVideoLayer: video, in: whole)
+        let strip = CGSize(width: copy.renderSize.width, height: 96)
+        var drawn: [Day: CIImage] = [:]
+        for day in Set(scenes.map(\.clip.filmedOn)) {
+            // Counted from the bottom here.
+            drawn[day] = Self.caption(day.text, size: strip).map {
+                CIImage(cgImage: $0).transformed(by: CGAffineTransform(translationX: 0, y: (copy.renderSize.height * 0.05).rounded()))
+            }
+        }
+        copy.customVideoCompositorClass = DatedCompositor.self
+        copy.instructions = scenes.map {
+            DatedInstruction(
+                timeRange: CMTimeRange(start: $0.start, end: $0.end), track: pictureTrack,
+                placing: $0.placing, caption: drawn[$0.clip.filmedOn]
+            )
+        }
         return copy
     }
 
@@ -207,4 +205,54 @@ struct Film: @unchecked Sendable {
 enum FilmError: LocalizedError {
     case notMade
     var errorDescription: String? { "The film couldn't be made. Keep the app open and try again." }
+}
+
+private final class DatedInstruction: NSObject, AVVideoCompositionInstructionProtocol, @unchecked Sendable {
+    let timeRange: CMTimeRange
+    let enablePostProcessing = false
+    let containsTweening = true
+    let requiredSourceTrackIDs: [NSValue]?
+    let passthroughTrackID = kCMPersistentTrackID_Invalid
+    let track: CMPersistentTrackID
+    let placing: CGAffineTransform
+    let caption: CIImage?
+
+    init(timeRange: CMTimeRange, track: CMPersistentTrackID, placing: CGAffineTransform, caption: CIImage?) {
+        self.timeRange = timeRange
+        self.track = track
+        self.placing = placing
+        self.caption = caption
+        requiredSourceTrackIDs = [NSNumber(value: track)]
+    }
+}
+
+/// Puts a clip in its place, and its day on top.
+private final class DatedCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
+    let sourcePixelBufferAttributes: [String: any Sendable]? = [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+    ]
+    let requiredPixelBufferAttributesForRenderContext: [String: any Sendable] = [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+    ]
+    private let context = CIContext(options: [.cacheIntermediates: false])
+    private let colors = CGColorSpace(name: CGColorSpace.itur_709)
+
+    func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
+
+    func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
+        guard let instruction = request.videoCompositionInstruction as? DatedInstruction,
+              let frame = request.sourceFrame(byTrackID: instruction.track),
+              let output = request.renderContext.newPixelBuffer()
+        else { return request.finish(with: FilmError.notMade) }
+
+        let canvas = CGRect(origin: .zero, size: request.renderContext.size)
+        let source = CIImage(cvPixelBuffer: frame)
+        // Core Image counts from the bottom, and the transform from the top.
+        func flip(_ height: CGFloat) -> CGAffineTransform { CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: height) }
+        let placed = source.transformed(by: flip(source.extent.height).concatenating(instruction.placing).concatenating(flip(canvas.height)))
+        var picture = placed.composited(over: CIImage(color: CIColor(red: 0.08, green: 0.08, blue: 0.08)))
+        if let caption = instruction.caption { picture = caption.composited(over: picture) }
+        context.render(picture.cropped(to: canvas), to: output, bounds: canvas, colorSpace: colors)
+        request.finish(withComposedVideoFrame: output)
+    }
 }

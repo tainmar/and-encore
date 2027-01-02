@@ -333,7 +333,7 @@ final class ScreensTests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         XCUIDevice.shared.press(.home)
         let icon = springboard.icons["& encore"].firstMatch
-        XCTAssert(icon.waitForExistence(timeout: 10))
+        if !icon.waitForExistence(timeout: 10) { XCTFail("no icon on the home screen: \(springboard.debugDescription)") }
         for _ in 0..<5 where !icon.isHittable { springboard.swipeLeft() }
         icon.press(forDuration: 1.5)
     }
