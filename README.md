@@ -188,8 +188,10 @@ run and the main screens in the simulator, against `AndEncoreUITests/fake-server
 - **Backend**: tests pass against a local Postgres. Checked once end to end over MCP: an agent made a track, cut two
   videos into six clips, added them, looked at them, took them out as a zip and built the film.
 - **AndEncoreKit**: 47 tests pass on Linux.
-- **iOS app**: written but **not compiled yet**: it needs Xcode, and was made on Linux. Expect errors to fix at the first build.
-- **Not deployed**: no server, domain, bucket, App ID or TestFlight build exists yet. The Docker image hasn't been built.
+- **iOS app**: compiles for iPhone and for the simulator. CI walks through it on three simulated iPhones against a fake
+  server: first run, filming, playing, making a video, the locked camera, copies in Apple Photos. The simulator has no
+  camera, so the clips it films are drawn. Importing videos and Live Photos has no test yet.
+- **Not deployed**: no server, domain, bucket, App ID or TestFlight build exists yet. CI builds the Docker image.
 - **Never tried**: a real camera, iCloud, Drive, push, the locked camera, and an assistant signing in with Apple.
 - **Laravel Rust is a 0.x beta**, pinned to `=0.2.0`. Expect work at each upgrade.
 - Limits: if the owner of a shared track deletes their account, everyone's clips in it go too. Sending an agent the clips

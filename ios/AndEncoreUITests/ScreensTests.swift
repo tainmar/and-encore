@@ -331,9 +331,13 @@ final class ScreensTests: XCTestCase {
 
     private func openShortcuts() {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        XCUIDevice.shared.press(.home)
         let icon = springboard.icons["& encore"].firstMatch
-        if !icon.waitForExistence(timeout: 10) { XCTFail("no icon on the home screen: \(springboard.debugDescription)") }
+        // iPhone Duo can stay in the app after the first press...
+        for _ in 0..<3 {
+            XCUIDevice.shared.press(.home)
+            if icon.waitForExistence(timeout: 10) { break }
+        }
+        if !icon.exists { XCTFail("no icon on the home screen: \(springboard.debugDescription)") }
         for _ in 0..<5 where !icon.isHittable { springboard.swipeLeft() }
         icon.press(forDuration: 1.5)
     }
